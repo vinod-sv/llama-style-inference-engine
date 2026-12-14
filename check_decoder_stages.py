@@ -1,4 +1,4 @@
-"""Run with a PyTorch-enabled Python and the path to the built embedding_demo."""
+"""Compare each implemented decoder stage with PyTorch. Pass the embedding_demo executable path."""
 
 import math
 import subprocess
