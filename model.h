@@ -13,7 +13,7 @@ struct ModelConfig {
 
 struct DecoderLayerWeights {
     // model.layers.<index>.input_layernorm.weight: one scale per feature.
-    std::vector<float> input_layernorm;
+    std::vector<float> pre_attention_rmsnorm_scale;
     // self_attn projection weights, stored one output feature per row.
     std::vector<float> q_proj;
     std::vector<float> k_proj;

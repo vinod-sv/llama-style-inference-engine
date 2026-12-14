@@ -16,8 +16,8 @@ void Model::validate() const {
         throw std::invalid_argument("Expected at least one decoder layer");
     }
     for (const auto& layer : layers) {
-        if (layer.input_layernorm.size() != width) {
-            throw std::invalid_argument("Each input_layernorm weight must match hidden_size");
+        if (layer.pre_attention_rmsnorm_scale.size() != width) {
+            throw std::invalid_argument("Pre-attention RMSNorm needs one scale per hidden feature");
         }
         // This decoder currently uses full-width query, key, and value vectors.
         for (const auto* weight : {&layer.q_proj, &layer.k_proj, &layer.v_proj}) {

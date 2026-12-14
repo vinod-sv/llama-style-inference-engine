@@ -18,7 +18,7 @@ Model make_demo_model() {
     };
     model.layers.emplace_back();
     auto& layer = model.layers.back();
-    layer.input_layernorm = {1.0f, 0.5f, 1.5f};
+    layer.pre_attention_rmsnorm_scale = {1.0f, 0.5f, 1.5f};
     // Distinct toy weights make each projection easy to check by hand.
     layer.q_proj = {1, 0, 1,
                     0, 1, 0,
@@ -55,7 +55,7 @@ int main(int argc, char* argv[]) {
         return 0;
     }
     const auto& layer = model.layers.front();
-    const auto x = rmsnorm(embeddings, layer.input_layernorm, model.config.rms_norm_eps);
+    const auto x = rmsnorm(embeddings, layer.pre_attention_rmsnorm_scale, model.config.rms_norm_eps);
     if (mode == "--rmsnorm") {
         print_rows(x, hidden_size);
         return 0;
