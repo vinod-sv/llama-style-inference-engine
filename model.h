@@ -45,6 +45,7 @@ public:
     QkvProjection project_qkv(const std::vector<float>& hidden, std::size_t layer) const;
     QueryKey rotary_query_key(const std::vector<float>& hidden, std::size_t layer) const;
     std::vector<float> attention_scores(const std::vector<float>& hidden, std::size_t layer) const;
+    std::vector<float> attention_weights(const std::vector<float>& hidden, std::size_t layer) const;
 
 private:
     void validate() const;

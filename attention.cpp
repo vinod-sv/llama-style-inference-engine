@@ -1,5 +1,6 @@
 #include "attention.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -26,6 +27,27 @@ std::vector<float> causal_attention_scores(const std::vector<float>& queries,
                 dot += queries[i * head_dim + d] * keys[j * head_dim + d];
             }
             scores[i * tokens + j] = dot * scale;
+        }
+    }
+    return scores;
+}
+
+std::vector<float> masked_softmax(std::vector<float> scores, std::size_t tokens) {
+    if (tokens > scores.max_size() / std::max(tokens, std::size_t{1}) ||
+        scores.size() != tokens * tokens) {
+        throw std::invalid_argument("Expected a square attention score matrix");
+    }
+    for (auto row = scores.begin(); row != scores.end(); row += tokens) {
+        const auto end = row + tokens;
+        const float maximum = *std::max_element(row, end);
+        float sum = 0.0f;
+        for (auto score = row; score != end; ++score) {
+            // The largest exponential is 1, and exp(-infinity) gives masked keys zero weight.
+            *score = std::exp(*score - maximum);
+            sum += *score;
+        }
+        for (auto weight = row; weight != end; ++weight) {
+            *weight /= sum;
         }
     }
     return scores;

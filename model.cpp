@@ -45,6 +45,10 @@ std::vector<float> Model::attention_scores(const std::vector<float>& hidden, std
     return causal_attention_scores(qk.queries, qk.keys, hidden_size());
 }
 
+std::vector<float> Model::attention_weights(const std::vector<float>& hidden, std::size_t layer) const {
+    return masked_softmax(attention_scores(hidden, layer), hidden.size() / hidden_size());
+}
+
 void Model::validate() const {
     const auto width = hidden_size();
     if (width == 0 || config_.vocab_size == 0 || embedding_weights_.size() % width != 0 ||

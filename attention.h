@@ -7,3 +7,6 @@
 std::vector<float> causal_attention_scores(const std::vector<float>& queries,
                                           const std::vector<float>& keys,
                                           std::size_t head_dim);
+
+// Normalize each row of causal_attention_scores. Masked entries contain -infinity.
+std::vector<float> masked_softmax(std::vector<float> scores, std::size_t tokens);
