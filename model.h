@@ -12,7 +12,8 @@ struct ModelConfig {
 };
 
 struct DecoderLayerWeights {
-    // model.layers.<index>.input_layernorm.weight: one scale per feature.
+    // Pre-attention RMSNorm uses one learned scale per hidden feature, shared across tokens.
+    // Hugging Face stores this vector as model.layers.<index>.input_layernorm.weight.
     std::vector<float> pre_attention_rmsnorm_scale;
     // self_attn projection weights, stored one output feature per row.
     std::vector<float> q_proj;
