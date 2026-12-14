@@ -52,7 +52,7 @@ int main(int argc, char* argv[]) {
     std::vector<float> attention_input;
     if (argc == 2) {
         // Fixed weights stand in for the three learned scales in this layer.
-        attention_input = rmsnorm(embeddings, {1.0f, 0.5f, 1.5f}, 1e-5f);
+        attention_input = rmsnorm(embeddings, {1.0f, 0.5f, 1.5f});
     }
     const auto& output = argc == 2 ? attention_input : embeddings;
     std::cout << std::setprecision(std::numeric_limits<float>::max_digits10);
