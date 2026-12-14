@@ -1,5 +1,6 @@
 """Run with a PyTorch-enabled Python and the path to the built embedding_demo."""
 
+import math
 import subprocess
 import sys
 
@@ -33,6 +34,14 @@ weights = torch.tensor([
     [[0, 1, 0], [1, 0, -1], [0, 0, 1]],
     [[1, 0, 0], [0, 1, 1], [-1, 0, 1]],
 ], dtype=torch.float32)
-expected_qkv = torch.cat([linear(attention_input, weight) for weight in weights])
+queries, keys, values = [linear(attention_input, weight) for weight in weights]
+expected_qkv = torch.cat([queries, keys, values])
 torch.testing.assert_close(read_demo("--qkv"), expected_qkv, rtol=1e-6, atol=1e-7)
 print("All query, key, and value rows match PyTorch within FP32 tolerance.")
+
+# Compare every query-key pair, then mask keys beyond the query's position.
+scores = (queries @ keys.T) / math.sqrt(queries.shape[1])
+future = torch.ones_like(scores, dtype=torch.bool).triu(diagonal=1)
+expected_scores = scores.masked_fill(future, -torch.inf)
+torch.testing.assert_close(read_demo("--scores"), expected_scores, rtol=1e-6, atol=1e-7)
+print("All causal attention scores and masked positions match PyTorch.")

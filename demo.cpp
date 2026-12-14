@@ -1,3 +1,4 @@
+#include "attention.h"
 #include "embedding.h"
 #include "linear.h"
 #include "model.h"
@@ -40,8 +41,8 @@ void print_rows(const std::vector<float>& rows, std::size_t width) {
 
 int main(int argc, char* argv[]) {
     const std::string_view mode = argc > 1 ? argv[1] : "";
-    if (argc > 2 || (argc == 2 && mode != "--rmsnorm" && mode != "--qkv")) {
-        std::cerr << "Usage: embedding_demo [--rmsnorm | --qkv]\n";
+    if (argc > 2 || (argc == 2 && mode != "--rmsnorm" && mode != "--qkv" && mode != "--scores")) {
+        std::cerr << "Usage: embedding_demo [--rmsnorm | --qkv | --scores]\n";
         return 1;
     }
     const Model model = make_demo_model();
@@ -60,8 +61,14 @@ int main(int argc, char* argv[]) {
         print_rows(x, hidden_size);
         return 0;
     }
-    // All three projections independently read the same normalized token rows.
-    for (const auto* weight : {&layer.q_proj, &layer.k_proj, &layer.v_proj}) {
-        print_rows(linear(x, *weight, hidden_size), hidden_size);
+    const auto queries = linear(x, layer.q_proj, hidden_size);
+    const auto keys = linear(x, layer.k_proj, hidden_size);
+    if (mode == "--scores") {
+        // This demo uses one head spanning all hidden features.
+        print_rows(causal_attention_scores(queries, keys, hidden_size), token_ids.size());
+        return 0;
     }
+    print_rows(queries, hidden_size);
+    print_rows(keys, hidden_size);
+    print_rows(linear(x, layer.v_proj, hidden_size), hidden_size);
 }
