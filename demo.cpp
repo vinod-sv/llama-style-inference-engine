@@ -3,6 +3,7 @@
 #include "linear.h"
 #include "model.h"
 #include "rmsnorm.h"
+#include "rope.h"
 
 #include <iomanip>
 #include <iostream>
@@ -11,25 +12,28 @@
 
 Model make_demo_model() {
     Model model;
-    model.config = {3, 3};  // Vocabulary size and hidden size.
+    model.config = {3, 4};  // Three tokens, one head with two rotary pairs.
     model.embed_tokens = {
-         0.5f, -1.0f,  2.0f,  // token 0
-        -0.5f,  1.5f,  0.0f,  // token 1
-         3.0f,  0.0f, -2.5f,  // token 2
+         0.5f, -1.0f,  2.0f,  1.0f,  // token 0
+        -0.5f,  1.5f,  0.0f, -1.0f,  // token 1
+         3.0f,  0.0f, -2.5f,  0.5f,  // token 2
     };
     model.layers.emplace_back();
     auto& layer = model.layers.back();
-    layer.pre_attention_rmsnorm_scale = {1.0f, 0.5f, 1.5f};
+    layer.pre_attention_rmsnorm_scale = {1.0f, 0.5f, 1.5f, 1.0f};
     // Distinct toy weights make each projection easy to check by hand.
-    layer.q_proj = {1, 0, 1,
-                    0, 1, 0,
-                    1, 1, 0};
-    layer.k_proj = {0, 1, 0,
-                    1, 0, -1,
-                    0, 0, 1};
-    layer.v_proj = {1, 0, 0,
-                    0, 1, 1,
-                    -1, 0, 1};
+    layer.q_proj = {1, 0, 1, 0,
+                    0, 1, 0, 1,
+                    1, 1, 0, 0,
+                    0, 0, 0, 1};
+    layer.k_proj = {0, 1, 0, 0,
+                    1, 0, -1, 0,
+                    0, 0, 1, 1,
+                    1, 0, 0, 1};
+    layer.v_proj = {1, 0, 0, 0,
+                    0, 1, 1, 0,
+                    -1, 0, 1, 0,
+                    0, 0, 0, 1};
     return model;
 }
 
@@ -41,8 +45,9 @@ void print_rows(const std::vector<float>& rows, std::size_t width) {
 
 int main(int argc, char* argv[]) {
     const std::string_view mode = argc > 1 ? argv[1] : "";
-    if (argc > 2 || (argc == 2 && mode != "--rmsnorm" && mode != "--qkv" && mode != "--scores")) {
-        std::cerr << "Usage: embedding_demo [--rmsnorm | --qkv | --scores]\n";
+    if (argc > 2 || (argc == 2 && mode != "--rmsnorm" && mode != "--qkv" &&
+                     mode != "--rope" && mode != "--scores")) {
+        std::cerr << "Usage: embedding_demo [--rmsnorm | --qkv | --rope | --scores]\n";
         return 1;
     }
     const Model model = make_demo_model();
@@ -61,14 +66,19 @@ int main(int argc, char* argv[]) {
         print_rows(x, hidden_size);
         return 0;
     }
-    const auto queries = linear(x, layer.q_proj, hidden_size);
-    const auto keys = linear(x, layer.k_proj, hidden_size);
-    if (mode == "--scores") {
-        // This demo uses one head spanning all hidden features.
-        print_rows(causal_attention_scores(queries, keys, hidden_size), token_ids.size());
+    auto queries = linear(x, layer.q_proj, hidden_size);
+    auto keys = linear(x, layer.k_proj, hidden_size);
+    if (mode == "--qkv") {
+        print_rows(queries, hidden_size);
+        print_rows(keys, hidden_size);
+        print_rows(linear(x, layer.v_proj, hidden_size), hidden_size);
         return 0;
     }
-    print_rows(queries, hidden_size);
-    print_rows(keys, hidden_size);
-    print_rows(linear(x, layer.v_proj, hidden_size), hidden_size);
+    apply_rope(queries, keys, hidden_size, model.config.rope_theta);
+    if (mode == "--rope") {
+        print_rows(queries, hidden_size);
+        print_rows(keys, hidden_size);
+        return 0;
+    }
+    print_rows(causal_attention_scores(queries, keys, hidden_size), token_ids.size());
 }

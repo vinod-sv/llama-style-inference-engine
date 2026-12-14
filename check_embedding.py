@@ -8,7 +8,7 @@ import torch
 from torch.nn.functional import embedding, linear, rms_norm
 
 # Use the exact weights and token IDs from the C++ example.
-table = torch.tensor([[0.5, -1, 2], [-0.5, 1.5, 0], [3, 0, -2.5]], dtype=torch.float32)
+table = torch.tensor([[0.5, -1, 2, 1], [-0.5, 1.5, 0, -1], [3, 0, -2.5, 0.5]], dtype=torch.float32)
 ids = torch.tensor([2, 0, 2, 1])
 expected = embedding(ids, table)
 
@@ -22,25 +22,42 @@ def read_demo(*args):
 torch.testing.assert_close(read_demo(), expected, rtol=0, atol=0)
 print("All four embedding rows match PyTorch exactly.")
 
-# Normalize across the three features of each token and share scales across rows.
-scale = torch.tensor([1.0, 0.5, 1.5], dtype=torch.float32)
-attention_input = rms_norm(expected, (3,), weight=scale, eps=1e-5)
+# Normalize across the features of each token and share scales across rows.
+scale = torch.tensor([1.0, 0.5, 1.5, 1.0], dtype=torch.float32)
+attention_input = rms_norm(expected, scale.shape, weight=scale, eps=1e-5)
 torch.testing.assert_close(read_demo("--rmsnorm"), attention_input, rtol=1e-6, atol=1e-7)
 print("All four pre-attention RMSNorm rows match PyTorch within FP32 tolerance.")
 
 # The demo prints all query rows, then all key rows, then all value rows.
 weights = torch.tensor([
-    [[1, 0, 1], [0, 1, 0], [1, 1, 0]],
-    [[0, 1, 0], [1, 0, -1], [0, 0, 1]],
-    [[1, 0, 0], [0, 1, 1], [-1, 0, 1]],
+    [[1, 0, 1, 0], [0, 1, 0, 1], [1, 1, 0, 0], [0, 0, 0, 1]],
+    [[0, 1, 0, 0], [1, 0, -1, 0], [0, 0, 1, 1], [1, 0, 0, 1]],
+    [[1, 0, 0, 0], [0, 1, 1, 0], [-1, 0, 1, 0], [0, 0, 0, 1]],
 ], dtype=torch.float32)
 queries, keys, values = [linear(attention_input, weight) for weight in weights]
 expected_qkv = torch.cat([queries, keys, values])
 torch.testing.assert_close(read_demo("--qkv"), expected_qkv, rtol=1e-6, atol=1e-7)
 print("All query, key, and value rows match PyTorch within FP32 tolerance.")
 
-# Compare every query-key pair, then mask keys beyond the query's position.
-scores = (queries @ keys.T) / math.sqrt(queries.shape[1])
+# With head_dim=4 and base=10000, the pair frequencies are 1 and 0.01.
+positions = torch.arange(len(ids), dtype=torch.float32)
+angles = torch.outer(positions, torch.tensor([1.0, 0.01]))
+rotation = torch.polar(torch.ones_like(angles), angles)
+
+
+def rotate(rows):
+    # Complex multiplication rotates each (first half, second half) pair.
+    real, imag = rows.chunk(2, dim=1)
+    rotated = torch.complex(real, imag) * rotation
+    return torch.cat([rotated.real, rotated.imag], dim=1)
+
+
+rotated_q, rotated_k = rotate(queries), rotate(keys)
+torch.testing.assert_close(read_demo("--rope"), torch.cat([rotated_q, rotated_k]), rtol=1e-6, atol=1e-7)
+print("All rotary query and key rows match PyTorch.")
+
+# Compare rotated queries and keys, then mask keys beyond the query's position.
+scores = (rotated_q @ rotated_k.T) / math.sqrt(queries.shape[1])
 future = torch.ones_like(scores, dtype=torch.bool).triu(diagonal=1)
 expected_scores = scores.masked_fill(future, -torch.inf)
 torch.testing.assert_close(read_demo("--scores"), expected_scores, rtol=1e-6, atol=1e-7)

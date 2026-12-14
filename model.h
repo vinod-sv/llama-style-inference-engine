@@ -9,6 +9,7 @@ struct ModelConfig {
     std::size_t vocab_size;
     std::size_t hidden_size;
     float rms_norm_eps = kRmsNormEpsilon;
+    float rope_theta = 10000.0f;
 };
 
 struct DecoderLayerWeights {
