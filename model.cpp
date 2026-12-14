@@ -1,0 +1,23 @@
+#include "model.h"
+
+#include <cmath>
+#include <stdexcept>
+
+void Model::validate() const {
+    const auto width = config.hidden_size;
+    if (width == 0 || config.vocab_size == 0 || embed_tokens.size() % width != 0 ||
+        embed_tokens.size() / width != config.vocab_size) {
+        throw std::invalid_argument("Embedding shape must match vocab_size and hidden_size");
+    }
+    if (!std::isfinite(config.rms_norm_eps) || config.rms_norm_eps <= 0.0f) {
+        throw std::invalid_argument("Model RMSNorm epsilon must be finite and positive");
+    }
+    if (layers.empty()) {
+        throw std::invalid_argument("Expected at least one decoder layer");
+    }
+    for (const auto& layer : layers) {
+        if (layer.input_layernorm.size() != width) {
+            throw std::invalid_argument("Each input_layernorm weight must match hidden_size");
+        }
+    }
+}
