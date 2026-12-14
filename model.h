@@ -14,6 +14,10 @@ struct ModelConfig {
 struct DecoderLayerWeights {
     // model.layers.<index>.input_layernorm.weight: one scale per feature.
     std::vector<float> input_layernorm;
+    // self_attn projection weights, stored one output feature per row.
+    std::vector<float> q_proj;
+    std::vector<float> k_proj;
+    std::vector<float> v_proj;
 };
 
 // A checkpoint loader can populate these buffers before running inference.

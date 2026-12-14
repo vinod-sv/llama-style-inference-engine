@@ -19,5 +19,11 @@ void Model::validate() const {
         if (layer.input_layernorm.size() != width) {
             throw std::invalid_argument("Each input_layernorm weight must match hidden_size");
         }
+        // This decoder currently uses full-width query, key, and value vectors.
+        for (const auto* weight : {&layer.q_proj, &layer.k_proj, &layer.v_proj}) {
+            if (weight->size() % width != 0 || weight->size() / width != width) {
+                throw std::invalid_argument("Expected a hidden_size by hidden_size projection");
+            }
+        }
     }
 }

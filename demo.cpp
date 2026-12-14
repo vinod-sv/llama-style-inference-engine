@@ -1,4 +1,5 @@
 #include "embedding.h"
+#include "linear.h"
 #include "model.h"
 #include "rmsnorm.h"
 
@@ -15,13 +16,32 @@ Model make_demo_model() {
         -0.5f,  1.5f,  0.0f,  // token 1
          3.0f,  0.0f, -2.5f,  // token 2
     };
-    model.layers.push_back(DecoderLayerWeights{{1.0f, 0.5f, 1.5f}});
+    model.layers.emplace_back();
+    auto& layer = model.layers.back();
+    layer.input_layernorm = {1.0f, 0.5f, 1.5f};
+    // Distinct toy weights make each projection easy to check by hand.
+    layer.q_proj = {1, 0, 1,
+                    0, 1, 0,
+                    1, 1, 0};
+    layer.k_proj = {0, 1, 0,
+                    1, 0, -1,
+                    0, 0, 1};
+    layer.v_proj = {1, 0, 0,
+                    0, 1, 1,
+                    -1, 0, 1};
     return model;
 }
 
+void print_rows(const std::vector<float>& rows, std::size_t width) {
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        std::cout << rows[i] << ((i + 1) % width == 0 ? '\n' : ' ');
+    }
+}
+
 int main(int argc, char* argv[]) {
-    if (argc > 2 || (argc == 2 && std::string_view(argv[1]) != "--rmsnorm")) {
-        std::cerr << "Usage: embedding_demo [--rmsnorm]\n";
+    const std::string_view mode = argc > 1 ? argv[1] : "";
+    if (argc > 2 || (argc == 2 && mode != "--rmsnorm" && mode != "--qkv")) {
+        std::cerr << "Usage: embedding_demo [--rmsnorm | --qkv]\n";
         return 1;
     }
     const Model model = make_demo_model();
@@ -29,17 +49,19 @@ int main(int argc, char* argv[]) {
     const auto hidden_size = model.config.hidden_size;
     const std::vector<int> token_ids = {2, 0, 2, 1};
     const auto embeddings = lookup_embeddings(model.embed_tokens, hidden_size, token_ids);
-    std::vector<float> attention_input;
-    if (argc == 2) {
-        // Use the first decoder layer for this pre-attention example.
-        attention_input = rmsnorm(embeddings, model.layers.front().input_layernorm, model.config.rms_norm_eps);
-    }
-    const auto& output = argc == 2 ? attention_input : embeddings;
     std::cout << std::setprecision(std::numeric_limits<float>::max_digits10);
-    for (std::size_t position = 0; position < token_ids.size(); ++position) {
-        for (std::size_t column = 0; column < hidden_size; ++column) {
-            std::cout << output[position * hidden_size + column]
-                      << (column + 1 == hidden_size ? '\n' : ' ');
-        }
+    if (mode.empty()) {
+        print_rows(embeddings, hidden_size);
+        return 0;
+    }
+    const auto& layer = model.layers.front();
+    const auto x = rmsnorm(embeddings, layer.input_layernorm, model.config.rms_norm_eps);
+    if (mode == "--rmsnorm") {
+        print_rows(x, hidden_size);
+        return 0;
+    }
+    // All three projections independently read the same normalized token rows.
+    for (const auto* weight : {&layer.q_proj, &layer.k_proj, &layer.v_proj}) {
+        print_rows(linear(x, *weight, hidden_size), hidden_size);
     }
 }
