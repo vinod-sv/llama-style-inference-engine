@@ -1,25 +1,20 @@
-#include "attention.h"
-#include "embedding.h"
-#include "linear.h"
 #include "model.h"
-#include "rmsnorm.h"
-#include "rope.h"
 
 #include <iomanip>
 #include <iostream>
 #include <limits>
 #include <string_view>
+#include <utility>
 
 Model make_demo_model() {
-    Model model;
-    model.config = {3, 4};  // Three tokens, one head with two rotary pairs.
-    model.embed_tokens = {
+    ModelConfig config{3, 4};  // Three vocabulary entries, one head with two rotary pairs.
+    std::vector<float> embedding_weights = {
          0.5f, -1.0f,  2.0f,  1.0f,  // token 0
         -0.5f,  1.5f,  0.0f, -1.0f,  // token 1
          3.0f,  0.0f, -2.5f,  0.5f,  // token 2
     };
-    model.layers.emplace_back();
-    auto& layer = model.layers.back();
+    std::vector<DecoderLayerWeights> layers(1);
+    auto& layer = layers.front();
     layer.pre_attention_rmsnorm_scale = {1.0f, 0.5f, 1.5f, 1.0f};
     // Distinct toy weights make each projection easy to check by hand.
     layer.q_proj = {1, 0, 1, 0,
@@ -34,7 +29,7 @@ Model make_demo_model() {
                     0, 1, 1, 0,
                     -1, 0, 1, 0,
                     0, 0, 0, 1};
-    return model;
+    return Model(config, std::move(embedding_weights), std::move(layers));
 }
 
 void print_rows(const std::vector<float>& rows, std::size_t width) {
@@ -51,34 +46,32 @@ int main(int argc, char* argv[]) {
         return 1;
     }
     const Model model = make_demo_model();
-    model.validate();
-    const auto hidden_size = model.config.hidden_size;
+    const auto hidden_size = model.hidden_size();
     const std::vector<int> token_ids = {2, 0, 2, 1};
-    const auto embeddings = lookup_embeddings(model.embed_tokens, hidden_size, token_ids);
+    const auto embeddings = model.embed_tokens(token_ids);
     std::cout << std::setprecision(std::numeric_limits<float>::max_digits10);
     if (mode.empty()) {
         print_rows(embeddings, hidden_size);
         return 0;
     }
-    const auto& layer = model.layers.front();
-    const auto x = rmsnorm(embeddings, layer.pre_attention_rmsnorm_scale, model.config.rms_norm_eps);
+    // The first decoder layer takes the prompt embeddings as its hidden rows.
+    constexpr std::size_t layer = 0;
     if (mode == "--rmsnorm") {
-        print_rows(x, hidden_size);
+        print_rows(model.normalize_for_attention(embeddings, layer), hidden_size);
         return 0;
     }
-    auto queries = linear(x, layer.q_proj, hidden_size);
-    auto keys = linear(x, layer.k_proj, hidden_size);
     if (mode == "--qkv") {
-        print_rows(queries, hidden_size);
-        print_rows(keys, hidden_size);
-        print_rows(linear(x, layer.v_proj, hidden_size), hidden_size);
+        const auto projections = model.project_qkv(embeddings, layer);
+        print_rows(projections.qk.queries, hidden_size);
+        print_rows(projections.qk.keys, hidden_size);
+        print_rows(projections.values, hidden_size);
         return 0;
     }
-    apply_rope(queries, keys, hidden_size, model.config.rope_theta);
     if (mode == "--rope") {
-        print_rows(queries, hidden_size);
-        print_rows(keys, hidden_size);
+        const auto qk = model.rotary_query_key(embeddings, layer);
+        print_rows(qk.queries, hidden_size);
+        print_rows(qk.keys, hidden_size);
         return 0;
     }
-    print_rows(causal_attention_scores(queries, keys, hidden_size), token_ids.size());
+    print_rows(model.attention_scores(embeddings, layer), token_ids.size());
 }

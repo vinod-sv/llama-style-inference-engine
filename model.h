@@ -22,12 +22,34 @@ struct DecoderLayerWeights {
     std::vector<float> v_proj;
 };
 
-// A checkpoint loader can populate these buffers before running inference.
-struct Model {
-    ModelConfig config;
-    // model.embed_tokens.weight: contiguous rows indexed by token ID.
-    std::vector<float> embed_tokens;
-    std::vector<DecoderLayerWeights> layers;
+struct QueryKey {
+    std::vector<float> queries;
+    std::vector<float> keys;
+};
 
+struct QkvProjection {
+    QueryKey qk;
+    std::vector<float> values;
+};
+
+class Model {
+public:
+    // A loader supplies model.embed_tokens.weight and the weights for each layer.
+    Model(ModelConfig config, std::vector<float> embedding_weights,
+          std::vector<DecoderLayerWeights> layers);
+    std::size_t hidden_size() const { return config_.hidden_size; }
+    std::vector<float> embed_tokens(const std::vector<int>& ids) const;
+
+    // Each stage starts from the hidden rows entering the selected decoder layer.
+    std::vector<float> normalize_for_attention(const std::vector<float>& hidden, std::size_t layer) const;
+    QkvProjection project_qkv(const std::vector<float>& hidden, std::size_t layer) const;
+    QueryKey rotary_query_key(const std::vector<float>& hidden, std::size_t layer) const;
+    std::vector<float> attention_scores(const std::vector<float>& hidden, std::size_t layer) const;
+
+private:
     void validate() const;
+    QueryKey project_query_key(const std::vector<float>& normalized, const DecoderLayerWeights& weights) const;
+    ModelConfig config_;
+    std::vector<float> embedding_weights_;
+    std::vector<DecoderLayerWeights> layers_;
 };
