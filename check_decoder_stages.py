@@ -88,3 +88,8 @@ o_proj = torch.tensor([
 expected_projection = linear(expected_attention, o_proj)
 torch.testing.assert_close(read_demo("--o-proj"), expected_projection, rtol=1e-6, atol=1e-7)
 print("All attention output projections match PyTorch.")
+
+# The skip connection carries the original embeddings around the attention branch.
+expected_residual = expected + expected_projection
+torch.testing.assert_close(read_demo("--residual"), expected_residual, rtol=1e-6, atol=1e-7)
+print("All post-attention residual rows match PyTorch.")

@@ -46,9 +46,9 @@ int main(int argc, char* argv[]) {
     const std::string_view mode = argc > 1 ? argv[1] : "";
     if (argc > 2 || (argc == 2 && mode != "--rmsnorm" && mode != "--qkv" &&
                      mode != "--rope" && mode != "--scores" && mode != "--weights" &&
-                     mode != "--attention" && mode != "--o-proj")) {
+                     mode != "--attention" && mode != "--o-proj" && mode != "--residual")) {
         std::cerr << "Usage: transformer_inference_engine [--rmsnorm | --qkv | --rope | --scores | "
-                     "--weights | --attention | --o-proj]\n";
+                     "--weights | --attention | --o-proj | --residual]\n";
         return 1;
     }
     const Model model = make_demo_model();
@@ -77,6 +77,10 @@ int main(int argc, char* argv[]) {
         const auto qk = model.rotary_query_key(embeddings, layer);
         print_rows(qk.queries, hidden_size);
         print_rows(qk.keys, hidden_size);
+        return 0;
+    }
+    if (mode == "--residual") {
+        print_rows(model.attention_residual(embeddings, layer), hidden_size);
         return 0;
     }
     if (mode == "--o-proj") {

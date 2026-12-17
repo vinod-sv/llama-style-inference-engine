@@ -64,6 +64,15 @@ std::vector<float> Model::project_attention_output(const std::vector<float>& hid
     return linear(attention_output(hidden, layer), layers_.at(layer).o_proj, hidden_size());
 }
 
+std::vector<float> Model::attention_residual(const std::vector<float>& hidden, std::size_t layer) const {
+    auto output = project_attention_output(hidden, layer);
+    // The skip connection adds each token's original features from before RMSNorm.
+    for (std::size_t i = 0; i < output.size(); ++i) {
+        output[i] += hidden[i];
+    }
+    return output;
+}
+
 void Model::validate() const {
     const auto width = hidden_size();
     if (width == 0 || config_.vocab_size == 0 || embedding_weights_.size() % width != 0 ||

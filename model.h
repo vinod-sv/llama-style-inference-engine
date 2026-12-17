@@ -49,6 +49,7 @@ public:
     std::vector<float> attention_weights(const std::vector<float>& hidden, std::size_t layer) const;
     std::vector<float> attention_output(const std::vector<float>& hidden, std::size_t layer) const;
     std::vector<float> project_attention_output(const std::vector<float>& hidden, std::size_t layer) const;
+    std::vector<float> attention_residual(const std::vector<float>& hidden, std::size_t layer) const;
 
 private:
     void validate() const;
