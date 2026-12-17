@@ -64,8 +64,15 @@ torch.testing.assert_close(read_demo("--scores"), expected_scores, rtol=1e-6, at
 print("All causal attention scores and masked positions match PyTorch.")
 
 attention_weights = read_demo("--weights")
-torch.testing.assert_close(attention_weights, torch.softmax(expected_scores, dim=1), rtol=1e-6, atol=1e-7)
+expected_weights = torch.softmax(expected_scores, dim=1)
+torch.testing.assert_close(attention_weights, expected_weights, rtol=1e-6, atol=1e-7)
 torch.testing.assert_close(attention_weights.sum(dim=1), torch.ones(len(ids)), rtol=0, atol=1e-6)
 assert torch.all(attention_weights[future] == 0)
 torch.testing.assert_close(attention_weights[0], torch.tensor([1., 0., 0., 0.]), rtol=0, atol=0)
 print("Attention weights match PyTorch, rows sum to one, and future positions have zero weight.")
+
+# Each query mixes the visible value rows. The first query can only see itself.
+attention = read_demo("--attention")
+torch.testing.assert_close(attention, expected_weights @ values, rtol=1e-6, atol=1e-7)
+torch.testing.assert_close(attention[0], values[0], rtol=1e-6, atol=1e-7)
+print("All attention outputs match PyTorch, including the first token's value row.")

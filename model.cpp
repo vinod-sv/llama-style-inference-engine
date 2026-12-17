@@ -49,6 +49,16 @@ std::vector<float> Model::attention_weights(const std::vector<float>& hidden, st
     return masked_softmax(attention_scores(hidden, layer), hidden.size() / hidden_size());
 }
 
+std::vector<float> Model::attention_output(const std::vector<float>& hidden, std::size_t layer) const {
+    auto projections = project_qkv(hidden, layer);
+    // Rotate only Q and K. V carries the features mixed by the attention weights.
+    auto& qk = projections.qk;
+    apply_rope(qk.queries, qk.keys, hidden_size(), config_.rope_theta);
+    const auto weights = masked_softmax(causal_attention_scores(qk.queries, qk.keys, hidden_size()),
+                                        hidden.size() / hidden_size());
+    return weighted_sum_values(weights, projections.values, hidden_size());
+}
+
 void Model::validate() const {
     const auto width = hidden_size();
     if (width == 0 || config_.vocab_size == 0 || embedding_weights_.size() % width != 0 ||
