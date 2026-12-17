@@ -20,7 +20,7 @@ def read_demo(*args):
 
 options = (
     "--rmsnorm", "--qkv", "--rope", "--scores", "--weights",
-    "--attention", "--o-proj", "--residual", "--forward",
+    "--attention", "--o-proj", "--residual", "--post-attention-rmsnorm", "--forward",
 )
 for args in [("--unknown",), ("--rope", "--scores")]:
     result = subprocess.run([sys.argv[1], *args], capture_output=True, text=True)
@@ -103,6 +103,12 @@ print("All attention output projections match PyTorch.")
 expected_residual = expected + expected_projection
 torch.testing.assert_close(read_demo("--residual"), expected_residual, rtol=1e-6, atol=1e-7)
 print("All post-attention residual rows match PyTorch.")
+
+# The FFN receives a normalized copy of the residual with its own learned scale.
+post_attention_scale = torch.tensor([0.75, 1.25, 0.5, 1.5], dtype=torch.float32)
+ffn_input = rms_norm(expected_residual, post_attention_scale.shape, weight=post_attention_scale, eps=1e-5)
+torch.testing.assert_close(read_demo("--post-attention-rmsnorm"), ffn_input, rtol=1e-6, atol=1e-7)
+print("All post-attention RMSNorm rows match PyTorch.")
 
 # Layer two consumes layer one's residual and uses the opposite output projection.
 second_input = rms_norm(expected_residual, scale.shape, weight=scale, eps=1e-5)

@@ -18,6 +18,7 @@ Model make_demo_model() {
     std::vector<DecoderLayerWeights> layers(2);
     auto& layer = layers.front();
     layer.pre_attention_rmsnorm_scale = {1.0f, 0.5f, 1.5f, 1.0f};
+    layer.post_attention_rmsnorm_scale = {0.75f, 1.25f, 0.5f, 1.5f};
     // Each row of W defines one output feature. linear() computes X @ W.T.
     // Q, K and V project normalized token rows. O projects the weighted sum of V.
     layer.q_proj = {1, 0, 1, 0,
@@ -92,6 +93,7 @@ int main(int argc, char* argv[]) {
         {"--attention", [&] { print_rows(layer.attention_output(embeddings()), width); }},
         {"--o-proj", [&] { print_rows(layer.project_attention_output(embeddings()), width); }},
         {"--residual", [&] { print_rows(layer.attention_residual(embeddings()), width); }},
+        {"--post-attention-rmsnorm", [&] { print_rows(layer.normalize_for_ffn(embeddings()), width); }},
         {"--forward", [&] { print_rows(model.forward(token_ids), width); }},
     };
 

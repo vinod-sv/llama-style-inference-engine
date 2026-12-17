@@ -12,6 +12,8 @@ struct DecoderLayerWeights {
     std::vector<float> k_proj;
     std::vector<float> v_proj;
     std::vector<float> o_proj;
+    // post_attention_layernorm.weight scales the FFN input independently.
+    std::vector<float> post_attention_rmsnorm_scale;
 };
 
 struct QueryKey {
@@ -37,6 +39,7 @@ public:
     std::vector<float> attention_output(const std::vector<float>& hidden) const;
     std::vector<float> project_attention_output(const std::vector<float>& hidden) const;
     std::vector<float> attention_residual(const std::vector<float>& hidden) const;
+    std::vector<float> normalize_for_ffn(const std::vector<float>& hidden) const;
     std::vector<float> forward(const std::vector<float>& hidden) const;
 
 private:

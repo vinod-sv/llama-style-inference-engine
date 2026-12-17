@@ -24,6 +24,9 @@ DecoderLayer::DecoderLayer(DecoderLayerWeights weights, std::size_t hidden_size,
     if (weights_.pre_attention_rmsnorm_scale.size() != hidden_size_) {
         throw std::invalid_argument("Pre-attention RMSNorm needs one scale per hidden feature");
     }
+    if (weights_.post_attention_rmsnorm_scale.size() != hidden_size_) {
+        throw std::invalid_argument("Post-attention RMSNorm needs one scale per hidden feature");
+    }
     // All four attention projections preserve the hidden width in this decoder.
     for (const auto* weight : {&weights_.q_proj, &weights_.k_proj, &weights_.v_proj, &weights_.o_proj}) {
         if (weight->size() % hidden_size_ != 0 || weight->size() / hidden_size_ != hidden_size_) {
@@ -92,6 +95,12 @@ std::vector<float> DecoderLayer::attention_residual(const std::vector<float>& hi
         output[i] += hidden[i];
     }
     return output;
+}
+
+std::vector<float> DecoderLayer::normalize_for_ffn(const std::vector<float>& hidden) const {
+    // Only the FFN input is normalized. The skip connection needs R in R + FFN(RMSNorm(R)).
+    const auto residual = attention_residual(hidden);
+    return rmsnorm(residual, weights_.post_attention_rmsnorm_scale, rms_norm_eps_);
 }
 
 std::vector<float> DecoderLayer::forward(const std::vector<float>& hidden) const {
