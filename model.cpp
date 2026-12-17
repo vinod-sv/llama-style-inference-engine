@@ -8,6 +8,7 @@ Model::Model(ModelConfig config, std::vector<float> embedding_weights,
              std::vector<DecoderLayerWeights> layers)
     : config_(config), embedding_weights_(std::move(embedding_weights)) {
     const auto width = hidden_size();
+    // Check for one complete row per vocabulary entry without risking overflow in vocab_size * width.
     if (width == 0 || config_.vocab_size == 0 || embedding_weights_.size() % width != 0 ||
         embedding_weights_.size() / width != config_.vocab_size) {
         throw std::invalid_argument("Embedding shape must match vocab_size and hidden_size");
@@ -15,6 +16,7 @@ Model::Model(ModelConfig config, std::vector<float> embedding_weights,
     if (layers.empty()) {
         throw std::invalid_argument("Expected at least one decoder layer");
     }
+    // The model owns the embedding table. Each decoder layer takes ownership of its own weights.
     layers_.reserve(layers.size());
     for (auto& weights : layers) {
         layers_.emplace_back(std::move(weights), width, config_.rms_norm_eps, config_.rope_theta);
@@ -26,8 +28,9 @@ std::vector<float> Model::embed_tokens(const std::vector<int>& ids) const {
 }
 
 std::vector<float> Model::forward(const std::vector<int>& ids) const {
+    // Embed the prompt once to get [tokens, hidden_size] rows.
     auto hidden = embed_tokens(ids);
-    // Every layer preserves [tokens, hidden_size] for the next layer.
+    // Each layer currently ends at the attention residual. Its rows feed the next layer in order.
     for (const auto& layer : layers_) {
         hidden = layer.forward(hidden);
     }

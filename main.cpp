@@ -7,6 +7,7 @@
 #include <string_view>
 #include <utility>
 
+// Fixed weights stand in for a checkpoint. Keep them in sync with check_decoder_stages.py.
 Model make_demo_model() {
     ModelConfig config{3, 4};  // Three vocabulary entries, one head with two rotary pairs.
     std::vector<float> embedding_weights = {
@@ -17,7 +18,8 @@ Model make_demo_model() {
     std::vector<DecoderLayerWeights> layers(2);
     auto& layer = layers.front();
     layer.pre_attention_rmsnorm_scale = {1.0f, 0.5f, 1.5f, 1.0f};
-    // Distinct toy weights make each projection easy to check by hand.
+    // Each row of W defines one output feature. linear() computes X @ W.T.
+    // Q, K and V project normalized token rows. O projects the weighted sum of V.
     layer.q_proj = {1, 0, 1, 0,
                     0, 1, 0, 1,
                     1, 1, 0, 0,
@@ -34,7 +36,8 @@ Model make_demo_model() {
                     0, 1, -1, 0,
                     1, 0, 1, 0,
                     0, 1, 0, 1};
-    // A different output projection makes the layer order observable.
+    // Negate only the second layer's output weights so the reference check
+    // can detect running the first layer twice or reversing the layer order.
     layers[1] = layer;
     for (float& weight : layers[1].o_proj) {
         weight = -weight;
@@ -51,20 +54,25 @@ void print_rows(const std::vector<float>& rows, std::size_t width) {
 int main(int argc, char* argv[]) {
     const Model model = make_demo_model();
     const auto width = model.hidden_size();
+    // Token 2 starts with the same embedding at positions 0 and 2, but its context differs.
     const std::vector<int> token_ids = {2, 0, 2, 1};
+    // Defer lookup until a stage requests it. --forward embeds the IDs itself.
     const auto embeddings = [&] { return model.embed_tokens(token_ids); };
+    // Print enough digits for the Python checker to recover each FP32 value exactly.
     std::cout << std::setprecision(std::numeric_limits<float>::max_digits10);
     if (argc == 1) {
         print_rows(embeddings(), width);
         return 0;
     }
 
-    // The first decoder layer takes the prompt embeddings as its hidden rows.
+    // Stage options inspect layer 0. Only --forward runs the whole stack.
     const DecoderLayer& layer = model.layer(0);
     struct Command {
         std::string_view option;
         std::function<void()> run;
     };
+    // argv[1] selects one callback. The layer computes the prerequisites for
+    // that stage, so --weights also runs RMSNorm, Q/K projection, RoPE and scoring.
     const Command commands[] = {
         {"--rmsnorm", [&] { print_rows(layer.normalize_for_attention(embeddings()), width); }},
         {"--qkv", [&] {
@@ -78,6 +86,7 @@ int main(int argc, char* argv[]) {
             print_rows(qk.queries, width);
             print_rows(qk.keys, width);
         }},
+        // Scores and weights have one column per key token. Other rows have one per feature.
         {"--scores", [&] { print_rows(layer.attention_scores(embeddings()), token_ids.size()); }},
         {"--weights", [&] { print_rows(layer.attention_weights(embeddings()), token_ids.size()); }},
         {"--attention", [&] { print_rows(layer.attention_output(embeddings()), width); }},
@@ -95,6 +104,7 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    // Generate usage from the same table so new options appear automatically.
     std::cerr << "Usage: transformer_inference_engine [";
     const char* separator = "";
     for (const auto& command : commands) {
