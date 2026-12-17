@@ -73,6 +73,18 @@ print("Attention weights match PyTorch, rows sum to one, and future positions ha
 
 # Each query mixes the visible value rows. The first query can only see itself.
 attention = read_demo("--attention")
-torch.testing.assert_close(attention, expected_weights @ values, rtol=1e-6, atol=1e-7)
+expected_attention = expected_weights @ values
+torch.testing.assert_close(attention, expected_attention, rtol=1e-6, atol=1e-7)
 torch.testing.assert_close(attention[0], values[0], rtol=1e-6, atol=1e-7)
 print("All attention outputs match PyTorch, including the first token's value row.")
+
+# Each output projection row mixes features within one token's attention output.
+o_proj = torch.tensor([
+    [1, 0, 0, 1],
+    [0, 1, -1, 0],
+    [1, 0, 1, 0],
+    [0, 1, 0, 1],
+], dtype=torch.float32)
+expected_projection = linear(expected_attention, o_proj)
+torch.testing.assert_close(read_demo("--o-proj"), expected_projection, rtol=1e-6, atol=1e-7)
+print("All attention output projections match PyTorch.")

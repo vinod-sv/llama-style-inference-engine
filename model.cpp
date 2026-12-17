@@ -59,6 +59,11 @@ std::vector<float> Model::attention_output(const std::vector<float>& hidden, std
     return weighted_sum_values(weights, projections.values, hidden_size());
 }
 
+std::vector<float> Model::project_attention_output(const std::vector<float>& hidden, std::size_t layer) const {
+    // Each token's weighted value row multiplies o_proj transposed to mix its features.
+    return linear(attention_output(hidden, layer), layers_.at(layer).o_proj, hidden_size());
+}
+
 void Model::validate() const {
     const auto width = hidden_size();
     if (width == 0 || config_.vocab_size == 0 || embedding_weights_.size() % width != 0 ||
@@ -75,8 +80,8 @@ void Model::validate() const {
         if (layer.pre_attention_rmsnorm_scale.size() != width) {
             throw std::invalid_argument("Pre-attention RMSNorm needs one scale per hidden feature");
         }
-        // This decoder currently uses full-width query, key, and value vectors.
-        for (const auto* weight : {&layer.q_proj, &layer.k_proj, &layer.v_proj}) {
+        // All four attention projections preserve the hidden width in this decoder.
+        for (const auto* weight : {&layer.q_proj, &layer.k_proj, &layer.v_proj, &layer.o_proj}) {
             if (weight->size() % width != 0 || weight->size() / width != width) {
                 throw std::invalid_argument("Expected a hidden_size by hidden_size projection");
             }

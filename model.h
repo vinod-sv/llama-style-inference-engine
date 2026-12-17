@@ -20,6 +20,7 @@ struct DecoderLayerWeights {
     std::vector<float> q_proj;
     std::vector<float> k_proj;
     std::vector<float> v_proj;
+    std::vector<float> o_proj;
 };
 
 struct QueryKey {
@@ -47,6 +48,7 @@ public:
     std::vector<float> attention_scores(const std::vector<float>& hidden, std::size_t layer) const;
     std::vector<float> attention_weights(const std::vector<float>& hidden, std::size_t layer) const;
     std::vector<float> attention_output(const std::vector<float>& hidden, std::size_t layer) const;
+    std::vector<float> project_attention_output(const std::vector<float>& hidden, std::size_t layer) const;
 
 private:
     void validate() const;

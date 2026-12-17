@@ -29,6 +29,10 @@ Model make_demo_model() {
                     0, 1, 1, 0,
                     -1, 0, 1, 0,
                     0, 0, 0, 1};
+    layer.o_proj = {1, 0, 0, 1,
+                    0, 1, -1, 0,
+                    1, 0, 1, 0,
+                    0, 1, 0, 1};
     return Model(config, std::move(embedding_weights), std::move(layers));
 }
 
@@ -41,8 +45,10 @@ void print_rows(const std::vector<float>& rows, std::size_t width) {
 int main(int argc, char* argv[]) {
     const std::string_view mode = argc > 1 ? argv[1] : "";
     if (argc > 2 || (argc == 2 && mode != "--rmsnorm" && mode != "--qkv" &&
-                     mode != "--rope" && mode != "--scores" && mode != "--weights" && mode != "--attention")) {
-        std::cerr << "Usage: transformer_inference_engine [--rmsnorm | --qkv | --rope | --scores | --weights | --attention]\n";
+                     mode != "--rope" && mode != "--scores" && mode != "--weights" &&
+                     mode != "--attention" && mode != "--o-proj")) {
+        std::cerr << "Usage: transformer_inference_engine [--rmsnorm | --qkv | --rope | --scores | "
+                     "--weights | --attention | --o-proj]\n";
         return 1;
     }
     const Model model = make_demo_model();
@@ -71,6 +77,10 @@ int main(int argc, char* argv[]) {
         const auto qk = model.rotary_query_key(embeddings, layer);
         print_rows(qk.queries, hidden_size);
         print_rows(qk.keys, hidden_size);
+        return 0;
+    }
+    if (mode == "--o-proj") {
+        print_rows(model.project_attention_output(embeddings, layer), hidden_size);
         return 0;
     }
     if (mode == "--attention") {
