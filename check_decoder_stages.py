@@ -5,7 +5,7 @@ import subprocess
 import sys
 
 import torch
-from torch.nn.functional import embedding, linear, rms_norm
+from torch.nn.functional import embedding, linear, rms_norm, scaled_dot_product_attention
 
 # Use the exact weights and token IDs from the C++ example.
 table = torch.tensor([[0.5, -1, 2, 1], [-0.5, 1.5, 0, -1], [3, 0, -2.5, 0.5]], dtype=torch.float32)
@@ -18,7 +18,10 @@ def read_demo(*args):
     return torch.tensor([list(map(float, row.split())) for row in rows], dtype=torch.float32)
 
 
-options = ("--rmsnorm", "--qkv", "--rope", "--scores", "--weights", "--attention", "--o-proj", "--residual")
+options = (
+    "--rmsnorm", "--qkv", "--rope", "--scores", "--weights",
+    "--attention", "--o-proj", "--residual", "--forward",
+)
 for args in [("--unknown",), ("--rope", "--scores")]:
     result = subprocess.run([sys.argv[1], *args], capture_output=True, text=True)
     assert result.returncode != 0 and not result.stdout, args
@@ -100,3 +103,11 @@ print("All attention output projections match PyTorch.")
 expected_residual = expected + expected_projection
 torch.testing.assert_close(read_demo("--residual"), expected_residual, rtol=1e-6, atol=1e-7)
 print("All post-attention residual rows match PyTorch.")
+
+# Layer two consumes layer one's residual and uses the opposite output projection.
+second_input = rms_norm(expected_residual, scale.shape, weight=scale, eps=1e-5)
+q2, k2, v2 = [linear(second_input, weight) for weight in weights]
+second_attention = scaled_dot_product_attention(rotate(q2), rotate(k2), v2, is_causal=True)
+expected_forward = expected_residual + linear(second_attention, -o_proj)
+torch.testing.assert_close(read_demo("--forward"), expected_forward, rtol=1e-6, atol=1e-7)
+print("The two-layer forward pass matches PyTorch.")

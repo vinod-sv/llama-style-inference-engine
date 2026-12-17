@@ -14,7 +14,7 @@ Model make_demo_model() {
         -0.5f,  1.5f,  0.0f, -1.0f,  // token 1
          3.0f,  0.0f, -2.5f,  0.5f,  // token 2
     };
-    std::vector<DecoderLayerWeights> layers(1);
+    std::vector<DecoderLayerWeights> layers(2);
     auto& layer = layers.front();
     layer.pre_attention_rmsnorm_scale = {1.0f, 0.5f, 1.5f, 1.0f};
     // Distinct toy weights make each projection easy to check by hand.
@@ -34,6 +34,11 @@ Model make_demo_model() {
                     0, 1, -1, 0,
                     1, 0, 1, 0,
                     0, 1, 0, 1};
+    // A different output projection makes the layer order observable.
+    layers[1] = layer;
+    for (float& weight : layers[1].o_proj) {
+        weight = -weight;
+    }
     return Model(config, std::move(embedding_weights), std::move(layers));
 }
 
@@ -47,37 +52,38 @@ int main(int argc, char* argv[]) {
     const Model model = make_demo_model();
     const auto width = model.hidden_size();
     const std::vector<int> token_ids = {2, 0, 2, 1};
-    const auto embeddings = model.embed_tokens(token_ids);
+    const auto embeddings = [&] { return model.embed_tokens(token_ids); };
     std::cout << std::setprecision(std::numeric_limits<float>::max_digits10);
     if (argc == 1) {
-        print_rows(embeddings, width);
+        print_rows(embeddings(), width);
         return 0;
     }
 
     // The first decoder layer takes the prompt embeddings as its hidden rows.
-    constexpr std::size_t layer = 0;
+    const DecoderLayer& layer = model.layer(0);
     struct Command {
         std::string_view option;
         std::function<void()> run;
     };
     const Command commands[] = {
-        {"--rmsnorm", [&] { print_rows(model.normalize_for_attention(embeddings, layer), width); }},
+        {"--rmsnorm", [&] { print_rows(layer.normalize_for_attention(embeddings()), width); }},
         {"--qkv", [&] {
-            const auto qkv = model.project_qkv(embeddings, layer);
+            const auto qkv = layer.project_qkv(embeddings());
             print_rows(qkv.qk.queries, width);
             print_rows(qkv.qk.keys, width);
             print_rows(qkv.values, width);
         }},
         {"--rope", [&] {
-            const auto qk = model.rotary_query_key(embeddings, layer);
+            const auto qk = layer.rotary_query_key(embeddings());
             print_rows(qk.queries, width);
             print_rows(qk.keys, width);
         }},
-        {"--scores", [&] { print_rows(model.attention_scores(embeddings, layer), token_ids.size()); }},
-        {"--weights", [&] { print_rows(model.attention_weights(embeddings, layer), token_ids.size()); }},
-        {"--attention", [&] { print_rows(model.attention_output(embeddings, layer), width); }},
-        {"--o-proj", [&] { print_rows(model.project_attention_output(embeddings, layer), width); }},
-        {"--residual", [&] { print_rows(model.attention_residual(embeddings, layer), width); }},
+        {"--scores", [&] { print_rows(layer.attention_scores(embeddings()), token_ids.size()); }},
+        {"--weights", [&] { print_rows(layer.attention_weights(embeddings()), token_ids.size()); }},
+        {"--attention", [&] { print_rows(layer.attention_output(embeddings()), width); }},
+        {"--o-proj", [&] { print_rows(layer.project_attention_output(embeddings()), width); }},
+        {"--residual", [&] { print_rows(layer.attention_residual(embeddings()), width); }},
+        {"--forward", [&] { print_rows(model.forward(token_ids), width); }},
     };
 
     if (argc == 2) {
