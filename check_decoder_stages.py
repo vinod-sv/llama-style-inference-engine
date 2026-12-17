@@ -1,4 +1,4 @@
-"""Compare each implemented decoder stage with PyTorch. Pass the embedding_demo executable path."""
+"""Compare each decoder stage with PyTorch. Pass the path to transformer_inference_engine.exe."""
 
 import math
 import subprocess

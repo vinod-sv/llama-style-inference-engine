@@ -42,7 +42,7 @@ int main(int argc, char* argv[]) {
     const std::string_view mode = argc > 1 ? argv[1] : "";
     if (argc > 2 || (argc == 2 && mode != "--rmsnorm" && mode != "--qkv" &&
                      mode != "--rope" && mode != "--scores" && mode != "--weights")) {
-        std::cerr << "Usage: embedding_demo [--rmsnorm | --qkv | --rope | --scores | --weights]\n";
+        std::cerr << "Usage: transformer_inference_engine [--rmsnorm | --qkv | --rope | --scores | --weights]\n";
         return 1;
     }
     const Model model = make_demo_model();
