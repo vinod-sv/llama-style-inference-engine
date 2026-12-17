@@ -9,7 +9,7 @@
 
 // Fixed weights stand in for a checkpoint. Keep them in sync with check_decoder_stages.py.
 Model make_demo_model() {
-    ModelConfig config{3, 4};  // Three vocabulary entries, one head with two rotary pairs.
+    ModelConfig config{3, 4, 6};  // Three vocabulary entries, four hidden features, six FFN features.
     std::vector<float> embedding_weights = {
          0.5f, -1.0f,  2.0f,  1.0f,  // token 0
         -0.5f,  1.5f,  0.0f, -1.0f,  // token 1
@@ -37,7 +37,28 @@ Model make_demo_model() {
                     0, 1, -1, 0,
                     1, 0, 1, 0,
                     0, 1, 0, 1};
-    // Negate only the second layer's output weights so the reference check
+    layer.gate_proj = {1, 0, 0, 1,
+                       0, 1, -1, 0,
+                       1, 0, 1, 0,
+                       0, -1, 0, 1,
+                       -1, 1, 0, 0,
+                       0, 0, 1, 1};
+    layer.up_proj = {1, 1, 0, 0,
+                     0, 0, 1, -1,
+                     0, 1, 0, 1,
+                     1, 0, -1, 0,
+                     0, 1, 1, 0,
+                     -1, 0, 0, 1};
+    layer.down_proj = {1, 0, 1, 0, -1, 0,
+                       0, 1, 0, -1, 0, 1,
+                       1, -1, 0, 0, 1, 0,
+                       0, 0, 1, 1, 0, -1};
+    for (auto* projection : {&layer.gate_proj, &layer.up_proj, &layer.down_proj}) {
+        for (float& weight : *projection) {
+            weight *= 0.5f;
+        }
+    }
+    // Negate only the second layer's attention output weights so the reference check
     // can detect running the first layer twice or reversing the layer order.
     layers[1] = layer;
     for (float& weight : layers[1].o_proj) {
@@ -87,13 +108,17 @@ int main(int argc, char* argv[]) {
             print_rows(qk.queries, width);
             print_rows(qk.keys, width);
         }},
-        // Scores and weights have one column per key token. Other rows have one per feature.
+        // Scores and weights have one column per key token.
         {"--scores", [&] { print_rows(layer.attention_scores(embeddings()), token_ids.size()); }},
         {"--weights", [&] { print_rows(layer.attention_weights(embeddings()), token_ids.size()); }},
         {"--attention", [&] { print_rows(layer.attention_output(embeddings()), width); }},
         {"--o-proj", [&] { print_rows(layer.project_attention_output(embeddings()), width); }},
         {"--residual", [&] { print_rows(layer.attention_residual(embeddings()), width); }},
         {"--post-attention-rmsnorm", [&] { print_rows(layer.normalize_for_ffn(embeddings()), width); }},
+        {"--gate", [&] { print_rows(layer.project_gate(embeddings()), model.intermediate_size()); }},
+        {"--up", [&] { print_rows(layer.project_up(embeddings()), model.intermediate_size()); }},
+        {"--swiglu", [&] { print_rows(layer.swiglu_output(embeddings()), model.intermediate_size()); }},
+        {"--ffn", [&] { print_rows(layer.ffn_output(embeddings()), width); }},
         {"--forward", [&] { print_rows(model.forward(token_ids), width); }},
     };
 

@@ -14,6 +14,10 @@ struct DecoderLayerWeights {
     std::vector<float> o_proj;
     // post_attention_layernorm.weight scales the FFN input independently.
     std::vector<float> post_attention_rmsnorm_scale;
+    // Gate and up expand each row to intermediate_size. Down restores hidden_size.
+    std::vector<float> gate_proj;
+    std::vector<float> up_proj;
+    std::vector<float> down_proj;
 };
 
 struct QueryKey {
@@ -28,7 +32,8 @@ struct QkvProjection {
 
 class DecoderLayer {
 public:
-    DecoderLayer(DecoderLayerWeights weights, std::size_t hidden_size, float rms_norm_eps, float rope_theta);
+    DecoderLayer(DecoderLayerWeights weights, std::size_t hidden_size, std::size_t intermediate_size,
+                 float rms_norm_eps, float rope_theta);
 
     // Each stage starts from the hidden rows entering this layer.
     std::vector<float> normalize_for_attention(const std::vector<float>& hidden) const;
@@ -40,9 +45,14 @@ public:
     std::vector<float> project_attention_output(const std::vector<float>& hidden) const;
     std::vector<float> attention_residual(const std::vector<float>& hidden) const;
     std::vector<float> normalize_for_ffn(const std::vector<float>& hidden) const;
+    std::vector<float> project_gate(const std::vector<float>& hidden) const;
+    std::vector<float> project_up(const std::vector<float>& hidden) const;
+    std::vector<float> swiglu_output(const std::vector<float>& hidden) const;
+    std::vector<float> ffn_output(const std::vector<float>& hidden) const;
     std::vector<float> forward(const std::vector<float>& hidden) const;
 
 private:
+    std::vector<float> swiglu_from_normalized(const std::vector<float>& normalized) const;
     QueryKey project_query_key(const std::vector<float>& normalized) const;
     QueryKey rotate_query_key(QueryKey qk) const;
     std::vector<float> scores_from_qk(QueryKey qk) const;
@@ -50,6 +60,7 @@ private:
 
     DecoderLayerWeights weights_;
     std::size_t hidden_size_;
+    std::size_t intermediate_size_;
     float rms_norm_eps_;
     float rope_theta_;
 };

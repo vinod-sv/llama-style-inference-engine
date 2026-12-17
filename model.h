@@ -9,6 +9,7 @@
 struct ModelConfig {
     std::size_t vocab_size;
     std::size_t hidden_size;
+    std::size_t intermediate_size;
     float rms_norm_eps = kRmsNormEpsilon;
     float rope_theta = 10000.0f;
 };
@@ -19,6 +20,7 @@ public:
     Model(ModelConfig config, std::vector<float> embedding_weights,
           std::vector<DecoderLayerWeights> layers);
     std::size_t hidden_size() const { return config_.hidden_size; }
+    std::size_t intermediate_size() const { return config_.intermediate_size; }
     const DecoderLayer& layer(std::size_t index) const { return layers_.at(index); }
     std::vector<float> embed_tokens(const std::vector<int>& ids) const;
 

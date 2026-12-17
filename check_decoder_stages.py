@@ -5,7 +5,7 @@ import subprocess
 import sys
 
 import torch
-from torch.nn.functional import embedding, linear, rms_norm, scaled_dot_product_attention
+from torch.nn.functional import embedding, linear, rms_norm, scaled_dot_product_attention, silu
 
 # Use the exact weights and token IDs from the C++ example.
 table = torch.tensor([[0.5, -1, 2, 1], [-0.5, 1.5, 0, -1], [3, 0, -2.5, 0.5]], dtype=torch.float32)
@@ -20,7 +20,8 @@ def read_demo(*args):
 
 options = (
     "--rmsnorm", "--qkv", "--rope", "--scores", "--weights",
-    "--attention", "--o-proj", "--residual", "--post-attention-rmsnorm", "--forward",
+    "--attention", "--o-proj", "--residual", "--post-attention-rmsnorm",
+    "--gate", "--up", "--swiglu", "--ffn", "--forward",
 )
 for args in [("--unknown",), ("--rope", "--scores")]:
     result = subprocess.run([sys.argv[1], *args], capture_output=True, text=True)
@@ -109,6 +110,32 @@ post_attention_scale = torch.tensor([0.75, 1.25, 0.5, 1.5], dtype=torch.float32)
 ffn_input = rms_norm(expected_residual, post_attention_scale.shape, weight=post_attention_scale, eps=1e-5)
 torch.testing.assert_close(read_demo("--post-attention-rmsnorm"), ffn_input, rtol=1e-6, atol=1e-7)
 print("All post-attention RMSNorm rows match PyTorch.")
+
+# Both projections expand each four-feature row to six intermediate features.
+gate_proj = 0.5 * torch.tensor([
+    [1, 0, 0, 1], [0, 1, -1, 0], [1, 0, 1, 0],
+    [0, -1, 0, 1], [-1, 1, 0, 0], [0, 0, 1, 1],
+], dtype=torch.float32)
+up_proj = 0.5 * torch.tensor([
+    [1, 1, 0, 0], [0, 0, 1, -1], [0, 1, 0, 1],
+    [1, 0, -1, 0], [0, 1, 1, 0], [-1, 0, 0, 1],
+], dtype=torch.float32)
+down_proj = 0.5 * torch.tensor([
+    [1, 0, 1, 0, -1, 0], [0, 1, 0, -1, 0, 1],
+    [1, -1, 0, 0, 1, 0], [0, 0, 1, 1, 0, -1],
+], dtype=torch.float32)
+gate = linear(ffn_input, gate_proj)
+up = linear(ffn_input, up_proj)
+torch.testing.assert_close(read_demo("--gate"), gate, rtol=1e-6, atol=1e-7)
+torch.testing.assert_close(read_demo("--up"), up, rtol=1e-6, atol=1e-7)
+print("All gate and up projections match PyTorch.")
+
+# SiLU gates each up feature before the down projection restores the hidden width.
+swiglu = silu(gate) * up
+ffn = linear(swiglu, down_proj)
+torch.testing.assert_close(read_demo("--swiglu"), swiglu, rtol=1e-6, atol=1e-7)
+torch.testing.assert_close(read_demo("--ffn"), ffn, rtol=1e-6, atol=1e-7)
+print("All SwiGLU activations and FFN outputs match PyTorch.")
 
 # Layer two consumes layer one's residual and uses the opposite output projection.
 second_input = rms_norm(expected_residual, scale.shape, weight=scale, eps=1e-5)

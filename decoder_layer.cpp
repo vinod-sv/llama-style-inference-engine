@@ -9,8 +9,9 @@
 #include <utility>
 
 DecoderLayer::DecoderLayer(DecoderLayerWeights weights, std::size_t hidden_size,
-                           float rms_norm_eps, float rope_theta)
+                           std::size_t intermediate_size, float rms_norm_eps, float rope_theta)
     : weights_(std::move(weights)), hidden_size_(hidden_size),
+      intermediate_size_(intermediate_size),
       rms_norm_eps_(rms_norm_eps), rope_theta_(rope_theta) {
     if (hidden_size_ == 0 || hidden_size_ % 2 != 0) {
         throw std::invalid_argument("Single-head RoPE needs a positive even hidden size");
@@ -27,12 +28,21 @@ DecoderLayer::DecoderLayer(DecoderLayerWeights weights, std::size_t hidden_size,
     if (weights_.post_attention_rmsnorm_scale.size() != hidden_size_) {
         throw std::invalid_argument("Post-attention RMSNorm needs one scale per hidden feature");
     }
-    // All four attention projections preserve the hidden width in this decoder.
-    for (const auto* weight : {&weights_.q_proj, &weights_.k_proj, &weights_.v_proj, &weights_.o_proj}) {
-        if (weight->size() % hidden_size_ != 0 || weight->size() / hidden_size_ != hidden_size_) {
-            throw std::invalid_argument("Expected a hidden_size by hidden_size projection");
-        }
+    if (intermediate_size_ == 0) {
+        throw std::invalid_argument("FFN intermediate size must be positive");
     }
+    // Check [out, in] without multiplying dimensions that could overflow.
+    const auto check_projection = [](const std::vector<float>& weight, std::size_t out, std::size_t in) {
+        if (weight.size() % in != 0 || weight.size() / in != out) {
+            throw std::invalid_argument("Projection shape does not match model dimensions");
+        }
+    };
+    for (const auto* weight : {&weights_.q_proj, &weights_.k_proj, &weights_.v_proj, &weights_.o_proj}) {
+        check_projection(*weight, hidden_size_, hidden_size_);
+    }
+    check_projection(weights_.gate_proj, intermediate_size_, hidden_size_);
+    check_projection(weights_.up_proj, intermediate_size_, hidden_size_);
+    check_projection(weights_.down_proj, hidden_size_, intermediate_size_);
 }
 
 std::vector<float> DecoderLayer::normalize_for_attention(const std::vector<float>& hidden) const {
@@ -101,6 +111,35 @@ std::vector<float> DecoderLayer::normalize_for_ffn(const std::vector<float>& hid
     // Only the FFN input is normalized. The skip connection needs R in R + FFN(RMSNorm(R)).
     const auto residual = attention_residual(hidden);
     return rmsnorm(residual, weights_.post_attention_rmsnorm_scale, rms_norm_eps_);
+}
+
+std::vector<float> DecoderLayer::project_gate(const std::vector<float>& hidden) const {
+    return linear(normalize_for_ffn(hidden), weights_.gate_proj, hidden_size_);
+}
+
+std::vector<float> DecoderLayer::project_up(const std::vector<float>& hidden) const {
+    return linear(normalize_for_ffn(hidden), weights_.up_proj, hidden_size_);
+}
+
+std::vector<float> DecoderLayer::swiglu_from_normalized(const std::vector<float>& normalized) const {
+    auto gate = linear(normalized, weights_.gate_proj, hidden_size_);
+    const auto up = linear(normalized, weights_.up_proj, hidden_size_);
+    for (std::size_t i = 0; i < gate.size(); ++i) {
+        // SiLU(x) = x * sigmoid(x). Keep the exponent nonpositive to avoid overflow.
+        const float x = gate[i];
+        const float e = std::exp(-std::abs(x));
+        const float sigmoid = (x >= 0.0f ? 1.0f : e) / (1.0f + e);
+        gate[i] = (x * sigmoid) * up[i];
+    }
+    return gate;
+}
+
+std::vector<float> DecoderLayer::swiglu_output(const std::vector<float>& hidden) const {
+    return swiglu_from_normalized(normalize_for_ffn(hidden));
+}
+
+std::vector<float> DecoderLayer::ffn_output(const std::vector<float>& hidden) const {
+    return linear(swiglu_output(hidden), weights_.down_proj, intermediate_size_);
 }
 
 std::vector<float> DecoderLayer::forward(const std::vector<float>& hidden) const {

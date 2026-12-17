@@ -19,7 +19,8 @@ Model::Model(ModelConfig config, std::vector<float> embedding_weights,
     // The model owns the embedding table. Each decoder layer takes ownership of its own weights.
     layers_.reserve(layers.size());
     for (auto& weights : layers) {
-        layers_.emplace_back(std::move(weights), width, config_.rms_norm_eps, config_.rope_theta);
+        layers_.emplace_back(std::move(weights), width, config_.intermediate_size,
+                             config_.rms_norm_eps, config_.rope_theta);
     }
 }
 
