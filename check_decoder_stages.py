@@ -18,6 +18,13 @@ def read_demo(*args):
     return torch.tensor([list(map(float, row.split())) for row in rows], dtype=torch.float32)
 
 
+options = ("--rmsnorm", "--qkv", "--rope", "--scores", "--weights", "--attention", "--o-proj", "--residual")
+for args in [("--unknown",), ("--rope", "--scores")]:
+    result = subprocess.run([sys.argv[1], *args], capture_output=True, text=True)
+    assert result.returncode != 0 and not result.stdout, args
+    assert "Usage:" in result.stderr and all(option in result.stderr for option in options), result.stderr
+print("Unknown and multiple options are rejected with complete usage instructions.")
+
 # A lookup only copies values, so every element should match exactly.
 torch.testing.assert_close(read_demo(), expected, rtol=0, atol=0)
 print("All four embedding rows match PyTorch exactly.")

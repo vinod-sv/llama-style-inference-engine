@@ -1,5 +1,6 @@
 #include "model.h"
 
+#include <functional>
 #include <iomanip>
 #include <iostream>
 #include <limits>
@@ -43,57 +44,57 @@ void print_rows(const std::vector<float>& rows, std::size_t width) {
 }
 
 int main(int argc, char* argv[]) {
-    const std::string_view mode = argc > 1 ? argv[1] : "";
-    if (argc > 2 || (argc == 2 && mode != "--rmsnorm" && mode != "--qkv" &&
-                     mode != "--rope" && mode != "--scores" && mode != "--weights" &&
-                     mode != "--attention" && mode != "--o-proj" && mode != "--residual")) {
-        std::cerr << "Usage: transformer_inference_engine [--rmsnorm | --qkv | --rope | --scores | "
-                     "--weights | --attention | --o-proj | --residual]\n";
-        return 1;
-    }
     const Model model = make_demo_model();
-    const auto hidden_size = model.hidden_size();
+    const auto width = model.hidden_size();
     const std::vector<int> token_ids = {2, 0, 2, 1};
     const auto embeddings = model.embed_tokens(token_ids);
     std::cout << std::setprecision(std::numeric_limits<float>::max_digits10);
-    if (mode.empty()) {
-        print_rows(embeddings, hidden_size);
+    if (argc == 1) {
+        print_rows(embeddings, width);
         return 0;
     }
+
     // The first decoder layer takes the prompt embeddings as its hidden rows.
     constexpr std::size_t layer = 0;
-    if (mode == "--rmsnorm") {
-        print_rows(model.normalize_for_attention(embeddings, layer), hidden_size);
-        return 0;
+    struct Command {
+        std::string_view option;
+        std::function<void()> run;
+    };
+    const Command commands[] = {
+        {"--rmsnorm", [&] { print_rows(model.normalize_for_attention(embeddings, layer), width); }},
+        {"--qkv", [&] {
+            const auto qkv = model.project_qkv(embeddings, layer);
+            print_rows(qkv.qk.queries, width);
+            print_rows(qkv.qk.keys, width);
+            print_rows(qkv.values, width);
+        }},
+        {"--rope", [&] {
+            const auto qk = model.rotary_query_key(embeddings, layer);
+            print_rows(qk.queries, width);
+            print_rows(qk.keys, width);
+        }},
+        {"--scores", [&] { print_rows(model.attention_scores(embeddings, layer), token_ids.size()); }},
+        {"--weights", [&] { print_rows(model.attention_weights(embeddings, layer), token_ids.size()); }},
+        {"--attention", [&] { print_rows(model.attention_output(embeddings, layer), width); }},
+        {"--o-proj", [&] { print_rows(model.project_attention_output(embeddings, layer), width); }},
+        {"--residual", [&] { print_rows(model.attention_residual(embeddings, layer), width); }},
+    };
+
+    if (argc == 2) {
+        for (const auto& command : commands) {
+            if (command.option == argv[1]) {
+                command.run();
+                return 0;
+            }
+        }
     }
-    if (mode == "--qkv") {
-        const auto projections = model.project_qkv(embeddings, layer);
-        print_rows(projections.qk.queries, hidden_size);
-        print_rows(projections.qk.keys, hidden_size);
-        print_rows(projections.values, hidden_size);
-        return 0;
+
+    std::cerr << "Usage: transformer_inference_engine [";
+    const char* separator = "";
+    for (const auto& command : commands) {
+        std::cerr << separator << command.option;
+        separator = " | ";
     }
-    if (mode == "--rope") {
-        const auto qk = model.rotary_query_key(embeddings, layer);
-        print_rows(qk.queries, hidden_size);
-        print_rows(qk.keys, hidden_size);
-        return 0;
-    }
-    if (mode == "--residual") {
-        print_rows(model.attention_residual(embeddings, layer), hidden_size);
-        return 0;
-    }
-    if (mode == "--o-proj") {
-        print_rows(model.project_attention_output(embeddings, layer), hidden_size);
-        return 0;
-    }
-    if (mode == "--attention") {
-        print_rows(model.attention_output(embeddings, layer), hidden_size);
-        return 0;
-    }
-    if (mode == "--weights") {
-        print_rows(model.attention_weights(embeddings, layer), token_ids.size());
-        return 0;
-    }
-    print_rows(model.attention_scores(embeddings, layer), token_ids.size());
+    std::cerr << "]\n";
+    return 1;
 }
