@@ -108,8 +108,10 @@ std::vector<float> DecoderLayer::attention_residual(const std::vector<float>& hi
 }
 
 std::vector<float> DecoderLayer::normalize_for_ffn(const std::vector<float>& hidden) const {
-    // Only the FFN input is normalized. The skip connection needs R in R + FFN(RMSNorm(R)).
-    const auto residual = attention_residual(hidden);
+    return normalize_residual(attention_residual(hidden));
+}
+
+std::vector<float> DecoderLayer::normalize_residual(const std::vector<float>& residual) const {
     return rmsnorm(residual, weights_.post_attention_rmsnorm_scale, rms_norm_eps_);
 }
 
@@ -139,9 +141,20 @@ std::vector<float> DecoderLayer::swiglu_output(const std::vector<float>& hidden)
 }
 
 std::vector<float> DecoderLayer::ffn_output(const std::vector<float>& hidden) const {
-    return linear(swiglu_output(hidden), weights_.down_proj, intermediate_size_);
+    return ffn_from_residual(attention_residual(hidden));
+}
+
+std::vector<float> DecoderLayer::ffn_from_residual(const std::vector<float>& residual) const {
+    const auto activated = swiglu_from_normalized(normalize_residual(residual));
+    return linear(activated, weights_.down_proj, intermediate_size_);
 }
 
 std::vector<float> DecoderLayer::forward(const std::vector<float>& hidden) const {
-    return attention_residual(hidden);
+    // Keep the unnormalized R for the skip connection in R + FFN(RMSNorm(R)).
+    auto residual = attention_residual(hidden);
+    const auto update = ffn_from_residual(residual);
+    for (std::size_t i = 0; i < residual.size(); ++i) {
+        residual[i] += update[i];
+    }
+    return residual;
 }

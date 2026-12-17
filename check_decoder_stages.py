@@ -21,7 +21,7 @@ def read_demo(*args):
 options = (
     "--rmsnorm", "--qkv", "--rope", "--scores", "--weights",
     "--attention", "--o-proj", "--residual", "--post-attention-rmsnorm",
-    "--gate", "--up", "--swiglu", "--ffn", "--forward",
+    "--gate", "--up", "--swiglu", "--ffn", "--ffn-residual", "--forward",
 )
 for args in [("--unknown",), ("--rope", "--scores")]:
     result = subprocess.run([sys.argv[1], *args], capture_output=True, text=True)
@@ -137,10 +137,18 @@ torch.testing.assert_close(read_demo("--swiglu"), swiglu, rtol=1e-6, atol=1e-7)
 torch.testing.assert_close(read_demo("--ffn"), ffn, rtol=1e-6, atol=1e-7)
 print("All SwiGLU activations and FFN outputs match PyTorch.")
 
-# Layer two consumes layer one's residual and uses the opposite output projection.
-second_input = rms_norm(expected_residual, scale.shape, weight=scale, eps=1e-5)
+# Add the FFN output to the unnormalized attention residual.
+first_output = expected_residual + ffn
+torch.testing.assert_close(read_demo("--ffn-residual"), first_output, rtol=1e-6, atol=1e-7)
+print("All FFN residual rows match PyTorch.")
+
+# Layer two consumes the full first layer output and negates only the attention output weights.
+second_input = rms_norm(first_output, scale.shape, weight=scale, eps=1e-5)
 q2, k2, v2 = [linear(second_input, weight) for weight in weights]
 second_attention = scaled_dot_product_attention(rotate(q2), rotate(k2), v2, is_causal=True)
-expected_forward = expected_residual + linear(second_attention, -o_proj)
+second_residual = first_output + linear(second_attention, -o_proj)
+second_ffn_input = rms_norm(second_residual, post_attention_scale.shape, weight=post_attention_scale, eps=1e-5)
+second_swiglu = silu(linear(second_ffn_input, gate_proj)) * linear(second_ffn_input, up_proj)
+expected_forward = second_residual + linear(second_swiglu, down_proj)
 torch.testing.assert_close(read_demo("--forward"), expected_forward, rtol=1e-6, atol=1e-7)
 print("The two-layer forward pass matches PyTorch.")

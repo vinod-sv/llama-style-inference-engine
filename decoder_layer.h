@@ -52,6 +52,8 @@ public:
     std::vector<float> forward(const std::vector<float>& hidden) const;
 
 private:
+    std::vector<float> normalize_residual(const std::vector<float>& residual) const;
+    std::vector<float> ffn_from_residual(const std::vector<float>& residual) const;
     std::vector<float> swiglu_from_normalized(const std::vector<float>& normalized) const;
     QueryKey project_query_key(const std::vector<float>& normalized) const;
     QueryKey rotate_query_key(QueryKey qk) const;

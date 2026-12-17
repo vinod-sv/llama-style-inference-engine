@@ -119,6 +119,7 @@ int main(int argc, char* argv[]) {
         {"--up", [&] { print_rows(layer.project_up(embeddings()), model.intermediate_size()); }},
         {"--swiglu", [&] { print_rows(layer.swiglu_output(embeddings()), model.intermediate_size()); }},
         {"--ffn", [&] { print_rows(layer.ffn_output(embeddings()), width); }},
+        {"--ffn-residual", [&] { print_rows(layer.forward(embeddings()), width); }},
         {"--forward", [&] { print_rows(model.forward(token_ids), width); }},
     };
 

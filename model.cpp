@@ -31,7 +31,7 @@ std::vector<float> Model::embed_tokens(const std::vector<int>& ids) const {
 std::vector<float> Model::forward(const std::vector<int>& ids) const {
     // Embed the prompt once to get [tokens, hidden_size] rows.
     auto hidden = embed_tokens(ids);
-    // Each layer currently ends at the attention residual. Its rows feed the next layer in order.
+    // Each layer's FFN residual becomes the next layer's input.
     for (const auto& layer : layers_) {
         hidden = layer.forward(hidden);
     }
