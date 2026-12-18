@@ -65,7 +65,13 @@ Model make_demo_model() {
         weight = -weight;
     }
     std::vector<float> final_rmsnorm_scale = {1.25f, 0.75f, 1.0f, 0.5f};
-    return Model(config, std::move(embedding_weights), std::move(layers), std::move(final_rmsnorm_scale));
+    std::vector<float> lm_head = {
+         1.0f, 0.0f, -0.5f,  0.25f,  // token 0
+         0.0f, 1.0f,  0.5f, -1.0f,   // token 1
+        -0.5f, 0.25f, 1.0f,  0.0f,   // token 2
+    };
+    return Model(config, std::move(embedding_weights), std::move(layers),
+                 std::move(final_rmsnorm_scale), std::move(lm_head));
 }
 
 void print_rows(const std::vector<float>& rows, std::size_t width) {
@@ -123,6 +129,7 @@ int main(int argc, char* argv[]) {
         {"--ffn-residual", [&] { print_rows(layer.forward(embeddings()), width); }},
         {"--forward", [&] { print_rows(model.forward(token_ids), width); }},
         {"--final-rmsnorm", [&] { print_rows(model.final_rmsnorm(token_ids), width); }},
+        {"--logits", [&] { print_rows(model.logits(token_ids), model.vocab_size()); }},
     };
 
     if (argc == 2) {

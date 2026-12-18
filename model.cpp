@@ -1,18 +1,23 @@
 #include "model.h"
 #include "embedding.h"
+#include "linear.h"
 
 #include <stdexcept>
 #include <utility>
 
 Model::Model(ModelConfig config, std::vector<float> embedding_weights,
-             std::vector<DecoderLayerWeights> layers, std::vector<float> final_rmsnorm_scale)
+             std::vector<DecoderLayerWeights> layers, std::vector<float> final_rmsnorm_scale,
+             std::vector<float> lm_head)
     : config_(config), embedding_weights_(std::move(embedding_weights)),
-      final_rmsnorm_scale_(std::move(final_rmsnorm_scale)) {
+      final_rmsnorm_scale_(std::move(final_rmsnorm_scale)), lm_head_(std::move(lm_head)) {
     const auto width = hidden_size();
     // Check for one complete row per vocabulary entry without risking overflow in vocab_size * width.
     if (width == 0 || config_.vocab_size == 0 || embedding_weights_.size() % width != 0 ||
         embedding_weights_.size() / width != config_.vocab_size) {
         throw std::invalid_argument("Embedding shape must match vocab_size and hidden_size");
+    }
+    if (lm_head_.size() != embedding_weights_.size()) {
+        throw std::invalid_argument("LM head shape must match vocab_size and hidden_size");
     }
     if (final_rmsnorm_scale_.size() != width) {
         throw std::invalid_argument("Final RMSNorm needs one scale per hidden feature");
@@ -45,4 +50,10 @@ std::vector<float> Model::forward(const std::vector<int>& ids) const {
 std::vector<float> Model::final_rmsnorm(const std::vector<int>& ids) const {
     // Normalize each token's last FFN residual once before vocabulary projection.
     return rmsnorm(forward(ids), final_rmsnorm_scale_, config_.rms_norm_eps);
+}
+
+std::vector<float> Model::logits(const std::vector<int>& ids) const {
+    // Each normalized row dotted with LM head row v scores token v as the next token.
+    // [positions, hidden_size] @ [hidden_size, vocab_size] -> [positions, vocab_size].
+    return linear(final_rmsnorm(ids), lm_head_, hidden_size());
 }

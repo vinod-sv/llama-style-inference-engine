@@ -22,7 +22,7 @@ options = (
     "--rmsnorm", "--qkv", "--rope", "--scores", "--weights",
     "--attention", "--o-proj", "--residual", "--post-attention-rmsnorm",
     "--gate", "--up", "--swiglu", "--ffn", "--ffn-residual", "--forward",
-    "--final-rmsnorm",
+    "--final-rmsnorm", "--logits",
 )
 for args in [("--unknown",), ("--rope", "--scores")]:
     result = subprocess.run([sys.argv[1], *args], capture_output=True, text=True)
@@ -157,5 +157,19 @@ print("The two-layer forward pass matches PyTorch.")
 # Apply the model's own scale once after the last decoder layer.
 final_scale = torch.tensor([1.25, 0.75, 1.0, 0.5], dtype=torch.float32)
 expected_final = rms_norm(expected_forward, final_scale.shape, weight=final_scale, eps=1e-5)
-torch.testing.assert_close(read_demo("--final-rmsnorm"), expected_final, rtol=1e-6, atol=1e-7)
+actual_final = read_demo("--final-rmsnorm")
+torch.testing.assert_close(actual_final, expected_final, rtol=1e-6, atol=1e-7)
 print("All final RMSNorm rows match PyTorch.")
+
+# Each vocabulary row scores one possible next token at every prompt position.
+lm_head = torch.tensor([
+    [1, 0, -0.5, 0.25],
+    [0, 1, 0.5, -1],
+    [-0.5, 0.25, 1, 0],
+], dtype=torch.float32)
+actual_logits = read_demo("--logits")
+# Isolate the projection by giving PyTorch the same FP32 inputs as the C++ loop.
+torch.testing.assert_close(actual_logits, linear(actual_final, lm_head), rtol=1e-6, atol=1e-7)
+# In the full pass, cancellation can leave a small logit sensitive to upstream rounding.
+torch.testing.assert_close(actual_logits, linear(expected_final, lm_head), rtol=1e-6, atol=3e-7)
+print("All vocabulary logits match PyTorch.")
