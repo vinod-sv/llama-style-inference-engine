@@ -31,6 +31,8 @@ public:
     std::vector<float> final_rmsnorm(const std::vector<int>& ids) const;
     std::vector<float> logits(const std::vector<int>& ids) const;
     std::size_t greedy_next_token(const std::vector<int>& ids) const;
+    // Return the prompt followed by exactly new_tokens greedy predictions.
+    std::vector<int> generate(std::vector<int> ids, std::size_t new_tokens) const;
 
 private:
     ModelConfig config_;

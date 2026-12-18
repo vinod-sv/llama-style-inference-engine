@@ -1,5 +1,6 @@
 #include "model.h"
 
+#include <charconv>
 #include <functional>
 #include <iomanip>
 #include <iostream>
@@ -96,9 +97,11 @@ int main(int argc, char* argv[]) {
 
     // Layer options inspect layer 0. Model options run the whole stack.
     const DecoderLayer& layer = model.layer(0);
+    std::size_t new_tokens = 0;
     struct Command {
         std::string_view option;
         std::function<void()> run;
+        bool takes_count = false;
     };
     // argv[1] selects one callback. The layer computes the prerequisites for
     // that stage, so --weights also runs RMSNorm, Q/K projection, RoPE and scoring.
@@ -131,15 +134,32 @@ int main(int argc, char* argv[]) {
         {"--final-rmsnorm", [&] { print_rows(model.final_rmsnorm(token_ids), width); }},
         {"--logits", [&] { print_rows(model.logits(token_ids), model.vocab_size()); }},
         {"--next-token", [&] { std::cout << model.greedy_next_token(token_ids) << '\n'; }},
+        {"--generate", [&] {
+            const auto sequence = model.generate(token_ids, new_tokens);
+            for (auto i = token_ids.size(); i < sequence.size(); ++i) {
+                if (i != token_ids.size()) {
+                    std::cout << ' ';
+                }
+                std::cout << sequence[i];
+            }
+            std::cout << '\n';
+        }, true},
     };
 
-    if (argc == 2) {
-        for (const auto& command : commands) {
-            if (command.option == argv[1]) {
-                command.run();
-                return 0;
+    for (const auto& command : commands) {
+        if (command.option != argv[1] || argc != (command.takes_count ? 3 : 2)) {
+            continue;
+        }
+        if (command.takes_count) {
+            const std::string_view count = argv[2];
+            const auto end = count.data() + count.size();
+            const auto result = std::from_chars(count.data(), end, new_tokens);
+            if (result.ec != std::errc{} || result.ptr != end) {
+                break;
             }
         }
+        command.run();
+        return 0;
     }
 
     // Generate usage from the same table so new options appear automatically.
@@ -147,6 +167,9 @@ int main(int argc, char* argv[]) {
     const char* separator = "";
     for (const auto& command : commands) {
         std::cerr << separator << command.option;
+        if (command.takes_count) {
+            std::cerr << " N";
+        }
         separator = " | ";
     }
     std::cerr << "]\n";

@@ -22,13 +22,14 @@ options = (
     "--rmsnorm", "--qkv", "--rope", "--scores", "--weights",
     "--attention", "--o-proj", "--residual", "--post-attention-rmsnorm",
     "--gate", "--up", "--swiglu", "--ffn", "--ffn-residual", "--forward",
-    "--final-rmsnorm", "--logits", "--next-token",
+    "--final-rmsnorm", "--logits", "--next-token", "--generate N",
 )
-for args in [("--unknown",), ("--rope", "--scores")]:
+for args in [("--unknown",), ("--rope", "--scores"), ("--generate",),
+             ("--generate", "-1"), ("--generate", "2x")]:
     result = subprocess.run([sys.argv[1], *args], capture_output=True, text=True)
     assert result.returncode != 0 and not result.stdout, args
     assert "Usage:" in result.stderr and all(option in result.stderr for option in options), result.stderr
-print("Unknown and multiple options are rejected with complete usage instructions.")
+print("Invalid options and generation counts are rejected with complete usage instructions.")
 
 # A lookup only copies values, so every element should match exactly.
 torch.testing.assert_close(read_demo(), expected, rtol=0, atol=0)
@@ -51,13 +52,12 @@ expected_qkv = torch.cat([queries, keys, values])
 torch.testing.assert_close(read_demo("--qkv"), expected_qkv, rtol=1e-6, atol=1e-7)
 print("All query, key, and value rows match PyTorch within FP32 tolerance.")
 
-# With head_dim=4 and base=10000, the pair frequencies are 1 and 0.01.
-positions = torch.arange(len(ids), dtype=torch.float32)
-angles = torch.outer(positions, torch.tensor([1.0, 0.01]))
-rotation = torch.polar(torch.ones_like(angles), angles)
-
 
 def rotate(rows):
+    # Recompute RoPE positions as the prompt grows.
+    positions = torch.arange(len(rows), dtype=torch.float32)
+    angles = torch.outer(positions, torch.tensor([1.0, 0.01]))
+    rotation = torch.polar(torch.ones_like(angles), angles)
     # Complex multiplication rotates each (first half, second half) pair.
     real, imag = rows.chunk(2, dim=1)
     rotated = torch.complex(real, imag) * rotation
@@ -143,14 +143,19 @@ first_output = expected_residual + ffn
 torch.testing.assert_close(read_demo("--ffn-residual"), first_output, rtol=1e-6, atol=1e-7)
 print("All FFN residual rows match PyTorch.")
 
+
+def decoder_layer(hidden, output_weight):
+    normalized = rms_norm(hidden, scale.shape, weight=scale, eps=1e-5)
+    q, k, v = [linear(normalized, weight) for weight in weights]
+    context = scaled_dot_product_attention(rotate(q), rotate(k), v, is_causal=True)
+    residual = hidden + linear(context, output_weight)
+    x = rms_norm(residual, post_attention_scale.shape, weight=post_attention_scale, eps=1e-5)
+    activated = silu(linear(x, gate_proj)) * linear(x, up_proj)
+    return residual + linear(activated, down_proj)
+
+
 # Layer two consumes the full first layer output and negates only the attention output weights.
-second_input = rms_norm(first_output, scale.shape, weight=scale, eps=1e-5)
-q2, k2, v2 = [linear(second_input, weight) for weight in weights]
-second_attention = scaled_dot_product_attention(rotate(q2), rotate(k2), v2, is_causal=True)
-second_residual = first_output + linear(second_attention, -o_proj)
-second_ffn_input = rms_norm(second_residual, post_attention_scale.shape, weight=post_attention_scale, eps=1e-5)
-second_swiglu = silu(linear(second_ffn_input, gate_proj)) * linear(second_ffn_input, up_proj)
-expected_forward = second_residual + linear(second_swiglu, down_proj)
+expected_forward = decoder_layer(first_output, -o_proj)
 torch.testing.assert_close(read_demo("--forward"), expected_forward, rtol=1e-6, atol=1e-7)
 print("The two-layer forward pass matches PyTorch.")
 
@@ -180,3 +185,19 @@ expected_token = torch.argmax(expected_logits[-1]).item()
 actual_token = subprocess.check_output([sys.argv[1], "--next-token"], text=True).strip()
 assert actual_token == str(expected_token), (actual_token, expected_token)
 print("The next token ID matches PyTorch argmax.")
+
+# Append each prediction before recomputing both layers over the entire prefix.
+prefix = ids.tolist()
+for _ in range(5):
+    hidden = embedding(torch.tensor(prefix), table)
+    for output_weight in (o_proj, -o_proj):
+        hidden = decoder_layer(hidden, output_weight)
+    last = rms_norm(hidden[-1], final_scale.shape, weight=final_scale, eps=1e-5)
+    prefix.append(linear(last, lm_head).argmax().item())
+
+generated = prefix[len(ids):]
+for count in (0, 1, len(generated)):
+    actual = subprocess.check_output([sys.argv[1], "--generate", str(count)], text=True)
+    expected_line = " ".join(map(str, generated[:count])) + "\n"
+    assert actual == expected_line, (count, actual, expected_line)
+print("Greedy generation matches PyTorch for zero, one and five new tokens.")
