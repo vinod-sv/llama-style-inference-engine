@@ -22,6 +22,7 @@ options = (
     "--rmsnorm", "--qkv", "--rope", "--scores", "--weights",
     "--attention", "--o-proj", "--residual", "--post-attention-rmsnorm",
     "--gate", "--up", "--swiglu", "--ffn", "--ffn-residual", "--forward",
+    "--final-rmsnorm",
 )
 for args in [("--unknown",), ("--rope", "--scores")]:
     result = subprocess.run([sys.argv[1], *args], capture_output=True, text=True)
@@ -152,3 +153,9 @@ second_swiglu = silu(linear(second_ffn_input, gate_proj)) * linear(second_ffn_in
 expected_forward = second_residual + linear(second_swiglu, down_proj)
 torch.testing.assert_close(read_demo("--forward"), expected_forward, rtol=1e-6, atol=1e-7)
 print("The two-layer forward pass matches PyTorch.")
+
+# Apply the model's own scale once after the last decoder layer.
+final_scale = torch.tensor([1.25, 0.75, 1.0, 0.5], dtype=torch.float32)
+expected_final = rms_norm(expected_forward, final_scale.shape, weight=final_scale, eps=1e-5)
+torch.testing.assert_close(read_demo("--final-rmsnorm"), expected_final, rtol=1e-6, atol=1e-7)
+print("All final RMSNorm rows match PyTorch.")

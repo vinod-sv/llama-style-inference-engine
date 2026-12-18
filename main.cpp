@@ -64,7 +64,8 @@ Model make_demo_model() {
     for (float& weight : layers[1].o_proj) {
         weight = -weight;
     }
-    return Model(config, std::move(embedding_weights), std::move(layers));
+    std::vector<float> final_rmsnorm_scale = {1.25f, 0.75f, 1.0f, 0.5f};
+    return Model(config, std::move(embedding_weights), std::move(layers), std::move(final_rmsnorm_scale));
 }
 
 void print_rows(const std::vector<float>& rows, std::size_t width) {
@@ -87,7 +88,7 @@ int main(int argc, char* argv[]) {
         return 0;
     }
 
-    // Stage options inspect layer 0. Only --forward runs the whole stack.
+    // Layer options inspect layer 0. Model options run the whole stack.
     const DecoderLayer& layer = model.layer(0);
     struct Command {
         std::string_view option;
@@ -121,6 +122,7 @@ int main(int argc, char* argv[]) {
         {"--ffn", [&] { print_rows(layer.ffn_output(embeddings()), width); }},
         {"--ffn-residual", [&] { print_rows(layer.forward(embeddings()), width); }},
         {"--forward", [&] { print_rows(model.forward(token_ids), width); }},
+        {"--final-rmsnorm", [&] { print_rows(model.final_rmsnorm(token_ids), width); }},
     };
 
     if (argc == 2) {
