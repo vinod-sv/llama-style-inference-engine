@@ -130,6 +130,7 @@ int main(int argc, char* argv[]) {
         {"--forward", [&] { print_rows(model.forward(token_ids), width); }},
         {"--final-rmsnorm", [&] { print_rows(model.final_rmsnorm(token_ids), width); }},
         {"--logits", [&] { print_rows(model.logits(token_ids), model.vocab_size()); }},
+        {"--next-token", [&] { std::cout << model.greedy_next_token(token_ids) << '\n'; }},
     };
 
     if (argc == 2) {

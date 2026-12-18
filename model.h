@@ -30,6 +30,7 @@ public:
     std::vector<float> forward(const std::vector<int>& ids) const;
     std::vector<float> final_rmsnorm(const std::vector<int>& ids) const;
     std::vector<float> logits(const std::vector<int>& ids) const;
+    std::size_t greedy_next_token(const std::vector<int>& ids) const;
 
 private:
     ModelConfig config_;

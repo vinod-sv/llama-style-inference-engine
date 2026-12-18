@@ -22,7 +22,7 @@ options = (
     "--rmsnorm", "--qkv", "--rope", "--scores", "--weights",
     "--attention", "--o-proj", "--residual", "--post-attention-rmsnorm",
     "--gate", "--up", "--swiglu", "--ffn", "--ffn-residual", "--forward",
-    "--final-rmsnorm", "--logits",
+    "--final-rmsnorm", "--logits", "--next-token",
 )
 for args in [("--unknown",), ("--rope", "--scores")]:
     result = subprocess.run([sys.argv[1], *args], capture_output=True, text=True)
@@ -171,5 +171,12 @@ actual_logits = read_demo("--logits")
 # Isolate the projection by giving PyTorch the same FP32 inputs as the C++ loop.
 torch.testing.assert_close(actual_logits, linear(actual_final, lm_head), rtol=1e-6, atol=1e-7)
 # In the full pass, cancellation can leave a small logit sensitive to upstream rounding.
-torch.testing.assert_close(actual_logits, linear(expected_final, lm_head), rtol=1e-6, atol=3e-7)
+expected_logits = linear(expected_final, lm_head)
+torch.testing.assert_close(actual_logits, expected_logits, rtol=1e-6, atol=3e-7)
 print("All vocabulary logits match PyTorch.")
+
+# Greedy decoding selects the highest-scoring token at the last prompt position.
+expected_token = torch.argmax(expected_logits[-1]).item()
+actual_token = subprocess.check_output([sys.argv[1], "--next-token"], text=True).strip()
+assert actual_token == str(expected_token), (actual_token, expected_token)
+print("The next token ID matches PyTorch argmax.")

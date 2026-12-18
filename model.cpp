@@ -2,6 +2,7 @@
 #include "embedding.h"
 #include "linear.h"
 
+#include <algorithm>
 #include <stdexcept>
 #include <utility>
 
@@ -56,4 +57,15 @@ std::vector<float> Model::logits(const std::vector<int>& ids) const {
     // Each normalized row dotted with LM head row v scores token v as the next token.
     // [positions, hidden_size] @ [hidden_size, vocab_size] -> [positions, vocab_size].
     return linear(final_rmsnorm(ids), lm_head_, hidden_size());
+}
+
+std::size_t Model::greedy_next_token(const std::vector<int>& ids) const {
+    if (ids.empty()) {
+        throw std::invalid_argument("Next-token selection needs a nonempty prompt");
+    }
+    const auto scores = logits(ids);
+    // Only the last row predicts what follows the entire prompt. Softmax preserves rank.
+    const auto last_row = scores.end() - vocab_size();
+    // The first maximum gives the lowest token ID when scores tie.
+    return std::max_element(last_row, scores.end()) - last_row;
 }
