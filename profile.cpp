@@ -46,15 +46,16 @@ void operator delete(void* ptr, std::size_t) noexcept {
 }
 #endif
 
-static void profile(const Model& model, const std::vector<int>& prompt) {
-    constexpr std::size_t steps = 5;
-    const auto expected = model.generate(prompt, steps);  // Warm up outside measurement.
-    std::cout << prompt.size() << ',';
+constexpr std::size_t steps = 5;
+
+static void profile(const Model& model, const std::vector<int>& prompt,
+                    CacheMode mode, const std::vector<int>& expected) {
+    std::cout << prompt.size() << ',' << (mode == CacheMode::Enabled ? "enabled" : "disabled") << ',';
 #ifdef TRACK_MEMORY
     allocations = peak = 0;
     tracking = true;
     {
-        const auto result = model.generate(prompt, steps);
+        const auto result = model.generate(prompt, steps, mode);
         tracking = false;
         if (result != expected) throw std::runtime_error("Generation changed");
     }
@@ -65,7 +66,7 @@ static void profile(const Model& model, const std::vector<int>& prompt) {
     std::array<double, 101> samples;
     for (auto& us : samples) {
         const auto start = Clock::now();
-        const auto result = model.generate(prompt, steps);
+        const auto result = model.generate(prompt, steps, mode);
         const auto end = Clock::now();
         us = std::chrono::duration<double, std::micro>(end - start).count();
         if (result != expected) throw std::runtime_error("Generation changed");
@@ -78,15 +79,21 @@ static void profile(const Model& model, const std::vector<int>& prompt) {
 int main() {
     const auto model = make_demo_model();
 #ifdef TRACK_MEMORY
-    std::cout << "prompt_tokens,allocations,peak_live_bytes\n";
+    std::cout << "prompt_tokens,kv_cache,allocations,peak_live_bytes\n";
 #else
-    std::cout << "prompt_tokens,median_us\n";
+    std::cout << "prompt_tokens,kv_cache,median_us\n";
 #endif
     for (int length : {4, 64, 256}) {
         std::vector<int> prompt;
         for (int i = 0; i < length; i += 4) {
             prompt.insert(prompt.end(), {2, 0, 2, 1});
         }
-        profile(model, prompt);
+        // Warm up both paths and compare predictions outside the measurements.
+        const auto expected = model.generate(prompt, steps, CacheMode::Disabled);
+        if (model.generate(prompt, steps, CacheMode::Enabled) != expected) {
+            throw std::runtime_error("KV cache changed generation");
+        }
+        profile(model, prompt, CacheMode::Disabled, expected);
+        profile(model, prompt, CacheMode::Enabled, expected);
     }
 }

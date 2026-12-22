@@ -6,6 +6,8 @@
 // Rotary position embedding (RoPE) gives the Q-K dot product a way to use
 // relative token position. Apply it after projection, before computing scores.
 // Q and K are separate row-major [tokens, head_dim] buffers, rotated in place.
+// Row i of a new chunk has absolute position position_offset + i.
+// Cached keys already carry their rotations and stay outside these buffers.
 //
 // For an even head_dim D, the Hugging Face Llama layout pairs component i
 // with i + D/2. This pairing must match the checkpoint's projection layout.
@@ -27,4 +29,4 @@
 // Thus each pair's contribution depends on its Q and K content and their
 // relative position s-p. The attention dot product sums those contributions.
 void apply_rope(std::vector<float>& queries, std::vector<float>& keys,
-                std::size_t head_dim, float rope_theta);
+                std::size_t head_dim, float rope_theta, std::size_t position_offset = 0);

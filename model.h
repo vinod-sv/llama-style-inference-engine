@@ -14,6 +14,15 @@ struct ModelConfig {
     float rope_theta = 10000.0f;
 };
 
+enum class CacheMode { Disabled, Enabled };
+
+// One state per sequence. An empty cache selects full-prefix evaluation.
+class DecodeState {
+    friend class Model;
+    DecoderWorkspace work;
+    std::vector<LayerKVCache> cache;
+};
+
 class Model {
 public:
     // The LM head has its own [vocab_size, hidden_size] weights, independent of the embedding table.
@@ -31,12 +40,15 @@ public:
     std::vector<float> final_rmsnorm(const std::vector<int>& ids) const;
     std::vector<float> logits(const std::vector<int>& ids) const;
     std::size_t greedy_next_token(const std::vector<int>& ids) const;
+    DecodeState start_sequence() const;
+    // Pass only new IDs when caching. The returned row lasts until the next state update.
+    const std::vector<float>& next_logits(const std::vector<int>& ids, DecodeState& state) const;
     // Return the prompt followed by exactly new_tokens greedy predictions.
-    std::vector<int> generate(std::vector<int> ids, std::size_t new_tokens) const;
+    std::vector<int> generate(std::vector<int> ids, std::size_t new_tokens,
+                              CacheMode mode = CacheMode::Enabled) const;
 
 private:
-    void forward_into(const std::vector<int>& ids, DecoderWorkspace& work) const;
-    std::size_t greedy_next_token(const std::vector<int>& ids, DecoderWorkspace& work) const;
+    void forward_into(const std::vector<int>& ids, DecodeState& state) const;
 
     ModelConfig config_;
     std::vector<float> embedding_weights_;

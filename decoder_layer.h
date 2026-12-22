@@ -30,6 +30,12 @@ struct QkvProjection {
     std::vector<float> values;
 };
 
+// Each layer retains its own rotated keys and unrotated values across decode steps.
+struct LayerKVCache {
+    std::vector<float> keys;
+    std::vector<float> values;
+};
+
 // One workspace per inference call. Each layer updates hidden in place.
 struct DecoderWorkspace {
     std::vector<float> hidden;
@@ -59,7 +65,7 @@ public:
     std::vector<float> swiglu_output(const std::vector<float>& hidden) const;
     std::vector<float> ffn_output(const std::vector<float>& hidden) const;
     std::vector<float> forward(const std::vector<float>& hidden) const;
-    void forward_in_place(DecoderWorkspace& work) const;
+    void forward_in_place(DecoderWorkspace& work, LayerKVCache* cache = nullptr) const;
 
 private:
     std::vector<float> normalize_residual(const std::vector<float>& residual) const;

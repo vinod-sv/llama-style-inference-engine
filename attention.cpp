@@ -6,14 +6,16 @@
 #include <stdexcept>
 
 static std::size_t validate_queries_keys(const std::vector<float>& queries,
-                                         const std::vector<float>& keys, std::size_t head_dim) {
-    if (head_dim == 0 || queries.size() != keys.size() || queries.size() % head_dim != 0) {
-        throw std::invalid_argument("Q and K must have matching rows of head_dim features");
+                                         const std::vector<float>& keys, std::size_t head_dim,
+                                         std::size_t past_tokens = 0) {
+    if (head_dim == 0 || queries.size() % head_dim != 0 || keys.size() % head_dim != 0 ||
+        keys.size() < queries.size() || (keys.size() - queries.size()) / head_dim != past_tokens) {
+        throw std::invalid_argument("K must have one row per cached token and new query");
     }
     return queries.size() / head_dim;
 }
 
-// Append Q[i] dot K[j] / sqrt(head_dim) for each visible key j <= i.
+// Append Q[i] dot K[j] / sqrt(head_dim) for each visible key.
 static void append_scores(const float* query, const float* keys, std::size_t visible,
                           std::size_t head_dim, float scale, std::vector<float>& scores) {
     for (std::size_t j = 0; j < visible; ++j) {
@@ -104,24 +106,26 @@ std::vector<float> weighted_sum_values(const std::vector<float>& weights,
 
 void causal_attention_in_place(std::vector<float>& queries, const std::vector<float>& keys,
                                const std::vector<float>& values, std::size_t head_dim,
-                               std::vector<float>& scores) {
-    const auto tokens = validate_queries_keys(queries, keys, head_dim);
-    if (values.size() != queries.size()) {
-        throw std::invalid_argument("V must have the same shape as Q and K");
+                               std::vector<float>& scores, std::size_t past_tokens) {
+    const auto tokens = validate_queries_keys(queries, keys, head_dim, past_tokens);
+    if (values.size() != keys.size()) {
+        throw std::invalid_argument("V must have the same shape as K");
     }
     if (&queries == &keys || &queries == &values || &scores == &queries ||
         &scores == &keys || &scores == &values) {
         throw std::invalid_argument("Attention requires separate query and scratch buffers");
     }
-    scores.reserve(tokens);
+    scores.reserve(keys.size() / head_dim);
     const float scale = 1.0f / std::sqrt(static_cast<float>(head_dim));
     for (std::size_t i = 0; i < tokens; ++i) {
         auto* row = queries.data() + i * head_dim;
         scores.clear();
-        append_scores(row, keys.data(), i + 1, head_dim, scale, scores);
+        // Query i sees the entire cache and the current chunk through row i.
+        const auto visible = past_tokens + i + 1;
+        append_scores(row, keys.data(), visible, head_dim, scale, scores);
         // Omitting masked keys is equivalent to adding exp(-infinity) = 0.
-        softmax_row(scores.data(), i + 1);
+        softmax_row(scores.data(), visible);
         // No later query depends on Q[i], so its output can occupy the same row.
-        weighted_row(scores.data(), values.data(), i + 1, head_dim, row);
+        weighted_row(scores.data(), values.data(), visible, head_dim, row);
     }
 }

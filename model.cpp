@@ -39,17 +39,21 @@ std::vector<float> Model::embed_tokens(const std::vector<int>& ids) const {
     return lookup_embeddings(embedding_weights_, hidden_size(), ids);
 }
 
-void Model::forward_into(const std::vector<int>& ids, DecoderWorkspace& work) const {
-    lookup_embeddings(embedding_weights_, hidden_size(), ids, work.hidden);
-    for (const auto& layer : layers_) {
-        layer.forward_in_place(work);
+void Model::forward_into(const std::vector<int>& ids, DecodeState& state) const {
+    auto& cache = state.cache;
+    if (!cache.empty() && cache.size() != layers_.size()) {
+        throw std::invalid_argument("Expected one KV cache per layer");
+    }
+    lookup_embeddings(embedding_weights_, hidden_size(), ids, state.work.hidden);
+    for (std::size_t i = 0; i < layers_.size(); ++i) {
+        layers_[i].forward_in_place(state.work, cache.empty() ? nullptr : &cache[i]);
     }
 }
 
 std::vector<float> Model::forward(const std::vector<int>& ids) const {
-    DecoderWorkspace work;
-    forward_into(ids, work);
-    return std::move(work.hidden);
+    DecodeState state;
+    forward_into(ids, state);
+    return std::move(state.work.hidden);
 }
 
 std::vector<float> Model::final_rmsnorm(const std::vector<int>& ids) const {
@@ -65,25 +69,36 @@ std::vector<float> Model::logits(const std::vector<int>& ids) const {
     return linear(final_rmsnorm(ids), lm_head_, hidden_size());
 }
 
-std::size_t Model::greedy_next_token(const std::vector<int>& ids) const {
-    DecoderWorkspace work;
-    return greedy_next_token(ids, work);
-}
-
-std::size_t Model::greedy_next_token(const std::vector<int>& ids, DecoderWorkspace& work) const {
-    if (ids.empty()) {
-        throw std::invalid_argument("Next-token selection needs a nonempty prompt");
-    }
-    // Only the last hidden row predicts the next token, so project it to [1, vocab_size].
-    forward_into(ids, work);
-    rmsnorm(work.hidden, final_rmsnorm_scale_, config_.rms_norm_eps, work.hidden);
-    auto& scores = work.values;
-    linear(work.hidden, lm_head_, hidden_size(), ids.size() - 1, scores);
+static std::size_t argmax(const std::vector<float>& scores) {
     // Softmax preserves rank. The first maximum gives the lowest token ID on ties.
     return std::max_element(scores.begin(), scores.end()) - scores.begin();
 }
 
-std::vector<int> Model::generate(std::vector<int> ids, std::size_t new_tokens) const {
+std::size_t Model::greedy_next_token(const std::vector<int>& ids) const {
+    DecodeState state;
+    return argmax(next_logits(ids, state));
+}
+
+DecodeState Model::start_sequence() const {
+    DecodeState state;
+    state.cache.resize(layers_.size());
+    return state;
+}
+
+const std::vector<float>& Model::next_logits(const std::vector<int>& ids, DecodeState& state) const {
+    if (ids.empty()) {
+        throw std::invalid_argument("Next-token selection needs a nonempty prompt");
+    }
+    // Only the last hidden row predicts the next token, so project it to [1, vocab_size].
+    forward_into(ids, state);
+    auto& work = state.work;
+    rmsnorm(work.hidden, final_rmsnorm_scale_, config_.rms_norm_eps, work.hidden);
+    auto& scores = work.values;
+    linear(work.hidden, lm_head_, hidden_size(), ids.size() - 1, scores);
+    return scores;
+}
+
+std::vector<int> Model::generate(std::vector<int> ids, std::size_t new_tokens, CacheMode mode) const {
     if (new_tokens == 0) return ids;
     if (ids.empty()) throw std::invalid_argument("Next-token selection needs a nonempty prompt");
     if (new_tokens > ids.max_size() - ids.size()) {
@@ -92,24 +107,38 @@ std::vector<int> Model::generate(std::vector<int> ids, std::size_t new_tokens) c
     // The last prediction reads every token except the one it will append.
     const auto tokens = ids.size() + new_tokens - 1;
     const auto wider = std::max(hidden_size(), intermediate_size());
-    DecoderWorkspace work;
+    // A single prediction has no later step to reuse its K/V.
+    const bool cached = mode == CacheMode::Enabled && new_tokens > 1;
+    auto state = cached ? start_sequence() : DecodeState{};
+    auto& work = state.work;
     if (tokens > work.hidden.max_size() / wider) {
         throw std::length_error("Decoder workspace is too large");
     }
     ids.reserve(tokens + 1);
-    work.hidden.reserve(tokens * hidden_size());
-    work.normalized.reserve(tokens * hidden_size());
-    work.queries.reserve(tokens * wider);
-    work.keys.reserve(tokens * wider);
-    work.values.reserve(std::max(tokens * hidden_size(), vocab_size()));
+    const auto rows = cached ? ids.size() : tokens;
+    work.hidden.reserve(rows * hidden_size());
+    work.normalized.reserve(std::max(rows * hidden_size(), tokens));
+    work.queries.reserve(rows * wider);
+    work.keys.reserve(rows * wider);
+    work.values.reserve(std::max(rows * hidden_size(), vocab_size()));
+    std::vector<int> newest;
+    if (cached) {
+        newest.resize(1);
+        for (auto& layer : state.cache) {
+            layer.keys.reserve(tokens * hidden_size());
+            layer.values.reserve(tokens * hidden_size());
+        }
+    }
 
-    // Without a KV cache, each step recomputes the entire growing prefix.
+    // Prefill the prompt once. Later queries attend to cached rows plus their own K/V.
     for (std::size_t step = 0; step < new_tokens; ++step) {
-        const auto next = greedy_next_token(ids, work);
+        const auto& input = cached && step > 0 ? newest : ids;
+        const auto next = argmax(next_logits(input, state));
         if (next > std::numeric_limits<int>::max()) {
             throw std::overflow_error("Predicted token ID does not fit in an int");
         }
         ids.push_back(static_cast<int>(next));
+        if (cached) newest[0] = ids.back();
     }
     return ids;
 }

@@ -163,16 +163,23 @@ std::vector<float> DecoderLayer::forward(const std::vector<float>& hidden) const
     return residual;
 }
 
-void DecoderLayer::forward_in_place(DecoderWorkspace& work) const {
+void DecoderLayer::forward_in_place(DecoderWorkspace& work, LayerKVCache* cache) const {
     auto& [hidden, normalized, queries, keys, values] = work;
     rmsnorm(hidden, weights_.pre_attention_rmsnorm_scale, rms_norm_eps_, normalized);
     linear(normalized, weights_.q_proj, hidden_size_, 0, queries);
     linear(normalized, weights_.k_proj, hidden_size_, 0, keys);
     linear(normalized, weights_.v_proj, hidden_size_, 0, values);
-    apply_rope(queries, keys, hidden_size_, rope_theta_);
+    // Position zero of this chunk follows the last cached token. Never rotate old keys again.
+    const auto past = cache ? cache->keys.size() / hidden_size_ : 0;
+    apply_rope(queries, keys, hidden_size_, rope_theta_, past);
+    if (cache) {
+        cache->keys.insert(cache->keys.end(), keys.begin(), keys.end());
+        cache->values.insert(cache->values.end(), values.begin(), values.end());
+    }
 
     // Q becomes the weighted sum of V. The normalized input is free for score rows.
-    causal_attention_in_place(queries, keys, values, hidden_size_, normalized);
+    causal_attention_in_place(queries, cache ? cache->keys : keys, cache ? cache->values : values,
+                              hidden_size_, normalized, past);
     auto& update = values;
     linear(queries, weights_.o_proj, hidden_size_, 0, update);
     for (std::size_t i = 0; i < hidden.size(); ++i) {
