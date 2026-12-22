@@ -14,3 +14,9 @@ std::vector<float> masked_softmax(std::vector<float> scores, std::size_t tokens)
 // Causal weights [tokens, tokens] times V [tokens, head_dim] gives [tokens, head_dim].
 std::vector<float> weighted_sum_values(const std::vector<float>& weights,
                                        const std::vector<float>& values, std::size_t head_dim);
+
+// Replace each Q row with its attention output. Scratch scores need only one row.
+// Queries and scratch must be distinct from each other and from K and V.
+void causal_attention_in_place(std::vector<float>& queries, const std::vector<float>& keys,
+                               const std::vector<float>& values, std::size_t head_dim,
+                               std::vector<float>& scores);

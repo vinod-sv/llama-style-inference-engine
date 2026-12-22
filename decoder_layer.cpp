@@ -123,9 +123,7 @@ std::vector<float> DecoderLayer::project_up(const std::vector<float>& hidden) co
     return linear(normalize_for_ffn(hidden), weights_.up_proj, hidden_size_);
 }
 
-std::vector<float> DecoderLayer::swiglu_from_normalized(const std::vector<float>& normalized) const {
-    auto gate = linear(normalized, weights_.gate_proj, hidden_size_);
-    const auto up = linear(normalized, weights_.up_proj, hidden_size_);
+static void apply_swiglu(std::vector<float>& gate, const std::vector<float>& up) {
     for (std::size_t i = 0; i < gate.size(); ++i) {
         // SiLU(x) = x * sigmoid(x). Keep the exponent nonpositive to avoid overflow.
         const float x = gate[i];
@@ -133,6 +131,12 @@ std::vector<float> DecoderLayer::swiglu_from_normalized(const std::vector<float>
         const float sigmoid = (x >= 0.0f ? 1.0f : e) / (1.0f + e);
         gate[i] = (x * sigmoid) * up[i];
     }
+}
+
+std::vector<float> DecoderLayer::swiglu_from_normalized(const std::vector<float>& normalized) const {
+    auto gate = linear(normalized, weights_.gate_proj, hidden_size_);
+    const auto up = linear(normalized, weights_.up_proj, hidden_size_);
+    apply_swiglu(gate, up);
     return gate;
 }
 
@@ -157,4 +161,33 @@ std::vector<float> DecoderLayer::forward(const std::vector<float>& hidden) const
         residual[i] += update[i];
     }
     return residual;
+}
+
+void DecoderLayer::forward_in_place(DecoderWorkspace& work) const {
+    auto& [hidden, normalized, queries, keys, values] = work;
+    rmsnorm(hidden, weights_.pre_attention_rmsnorm_scale, rms_norm_eps_, normalized);
+    linear(normalized, weights_.q_proj, hidden_size_, 0, queries);
+    linear(normalized, weights_.k_proj, hidden_size_, 0, keys);
+    linear(normalized, weights_.v_proj, hidden_size_, 0, values);
+    apply_rope(queries, keys, hidden_size_, rope_theta_);
+
+    // Q becomes the weighted sum of V. The normalized input is free for score rows.
+    causal_attention_in_place(queries, keys, values, hidden_size_, normalized);
+    auto& update = values;
+    linear(queries, weights_.o_proj, hidden_size_, 0, update);
+    for (std::size_t i = 0; i < hidden.size(); ++i) {
+        hidden[i] += update[i];
+    }
+
+    // Keep the residual R in hidden until we can add FFN(RMSNorm(R)).
+    auto& gate = queries;
+    auto& up = keys;
+    rmsnorm(hidden, weights_.post_attention_rmsnorm_scale, rms_norm_eps_, normalized);
+    linear(normalized, weights_.gate_proj, hidden_size_, 0, gate);
+    linear(normalized, weights_.up_proj, hidden_size_, 0, up);
+    apply_swiglu(gate, up);
+    linear(gate, weights_.down_proj, intermediate_size_, 0, update);
+    for (std::size_t i = 0; i < hidden.size(); ++i) {
+        hidden[i] += update[i];
+    }
 }

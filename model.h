@@ -35,6 +35,9 @@ public:
     std::vector<int> generate(std::vector<int> ids, std::size_t new_tokens) const;
 
 private:
+    void forward_into(const std::vector<int>& ids, DecoderWorkspace& work) const;
+    std::size_t greedy_next_token(const std::vector<int>& ids, DecoderWorkspace& work) const;
+
     ModelConfig config_;
     std::vector<float> embedding_weights_;
     std::vector<DecoderLayer> layers_;
