@@ -37,6 +37,25 @@ void print_rows(const std::vector<T>& rows, std::size_t width) {
 }
 
 int main(int argc, char* argv[]) {
+    // Print enough digits for the Python checker to recover each FP32 value exactly.
+    std::cout << std::setprecision(std::numeric_limits<float>::max_digits10);
+    if (argc >= 5 && std::string_view(argv[1]) == "--checkpoint-logits") {
+        try {
+            std::vector<int> ids;
+            for (int i = 4; i < argc; ++i) {
+                int id;
+                if (!parse_number(argv[i], id) || id < 0) throw std::invalid_argument("Invalid token ID");
+                ids.push_back(id);
+            }
+            const auto model = Model::load(argv[2], argv[3]);
+            DecodeState state;
+            print_rows(model.next_logits(ids, state), model.vocab_size());
+            return 0;
+        } catch (const std::exception& error) {
+            std::cerr << error.what() << '\n';
+            return 1;
+        }
+    }
     if (argc == 3 && std::string_view(argv[1]) == "--check-config") {
         try {
             const auto config = ModelConfig::load(argv[2]);
@@ -57,8 +76,6 @@ int main(int argc, char* argv[]) {
     const std::vector<int> token_ids = {2, 0, 2, 1};
     // Defer lookup until a stage requests it. --forward embeds the IDs itself.
     const auto embeddings = [&] { return model.embed_tokens(token_ids); };
-    // Print enough digits for the Python checker to recover each FP32 value exactly.
-    std::cout << std::setprecision(std::numeric_limits<float>::max_digits10);
     if (argc == 1) {
         print_rows(embeddings(), width);
         return 0;
@@ -136,7 +153,7 @@ int main(int argc, char* argv[]) {
     }
 
     // Generate usage from the same table so new options appear automatically.
-    std::cerr << "Usage: transformer_inference_engine [--check-config FILE | ";
+    std::cerr << "Usage: transformer_inference_engine [--checkpoint-logits CONFIG WEIGHTS ID... | --check-config FILE | ";
     const char* separator = "";
     for (const auto& command : commands) {
         std::cerr << separator << command.option;

@@ -2,7 +2,8 @@ cmake_minimum_required(VERSION 3.16)
 project(transformer_inference_engine LANGUAGES CXX)
 
 find_package(nlohmann_json 3.11 QUIET)
-add_library(decoder STATIC demo_model.cpp model.cpp model_config.cpp sampler.cpp decoder_layer.cpp embedding.cpp rmsnorm.cpp linear.cpp attention.cpp rope.cpp)
+add_library(decoder STATIC demo_model.cpp model.cpp model_config.cpp checkpoint.cpp safetensors.cpp
+    sampler.cpp decoder_layer.cpp embedding.cpp rmsnorm.cpp linear.cpp attention.cpp rope.cpp)
 if(nlohmann_json_FOUND)
     target_link_libraries(decoder PRIVATE nlohmann_json::nlohmann_json)
 else()

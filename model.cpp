@@ -18,7 +18,12 @@ Model::Model(ModelConfig config, std::vector<float> embedding_weights,
         embedding_weights_.size() / width != config_.vocab_size) {
         throw std::invalid_argument("Embedding shape must match vocab_size and hidden_size");
     }
-    if (lm_head_.size() != embedding_weights_.size()) {
+    if (config_.tie_word_embeddings) {
+        if (!lm_head_.empty() && lm_head_ != embedding_weights_) {
+            throw std::invalid_argument("Tied lm_head.weight must match model.embed_tokens.weight");
+        }
+        std::vector<float>().swap(lm_head_);
+    } else if (lm_head_.size() != embedding_weights_.size()) {
         throw std::invalid_argument("LM head shape must match vocab_size and hidden_size");
     }
     if (final_rmsnorm_scale_.size() != width) {
@@ -26,9 +31,6 @@ Model::Model(ModelConfig config, std::vector<float> embedding_weights,
     }
     if (layers.empty() || layers.size() != config_.num_hidden_layers) {
         throw std::invalid_argument("Decoder layer count must match num_hidden_layers");
-    }
-    if (config_.tie_word_embeddings) {
-        throw std::invalid_argument("Execution currently requires untied embeddings");
     }
     // The model owns the embedding table. Each decoder layer takes ownership of its own weights.
     layers_.reserve(layers.size());
@@ -70,7 +72,7 @@ std::vector<float> Model::final_rmsnorm(const std::vector<int>& ids) const {
 std::vector<float> Model::logits(const std::vector<int>& ids) const {
     // Each normalized row dotted with LM head row v scores token v as the next token.
     // [positions, hidden_size] @ [hidden_size, vocab_size] -> [positions, vocab_size].
-    return linear(final_rmsnorm(ids), lm_head_, hidden_size());
+    return linear(final_rmsnorm(ids), output_weights(), hidden_size());
 }
 
 static std::size_t argmax(const std::vector<float>& scores) {
@@ -98,7 +100,7 @@ const std::vector<float>& Model::next_logits(const std::vector<int>& ids, Decode
     auto& work = state.work;
     rmsnorm(work.hidden, final_rmsnorm_scale_, config_.rms_norm_eps, work.hidden);
     auto& scores = work.values;
-    linear(work.hidden, lm_head_, hidden_size(), ids.size() - 1, scores);
+    linear(work.hidden, output_weights(), hidden_size(), ids.size() - 1, scores);
     return scores;
 }
 

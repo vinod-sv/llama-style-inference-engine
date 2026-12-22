@@ -39,7 +39,8 @@ class DecodeState {
 
 class Model {
 public:
-    // The LM head has its own [vocab_size, hidden_size] weights, independent of the embedding table.
+    static Model load(const std::string& config_path, const std::string& weights_path);
+    // Tied checkpoints can omit lm_head and use the embedding table for both directions.
     Model(ModelConfig config, std::vector<float> embedding_weights,
           std::vector<DecoderLayerWeights> layers, std::vector<float> final_rmsnorm_scale,
           std::vector<float> lm_head);
@@ -62,6 +63,9 @@ public:
                               CacheMode mode = CacheMode::Enabled, SamplingConfig sampling = {}) const;
 
 private:
+    const std::vector<float>& output_weights() const {
+        return config_.tie_word_embeddings ? embedding_weights_ : lm_head_;
+    }
     void forward_into(const std::vector<int>& ids, DecodeState& state) const;
 
     ModelConfig config_;
