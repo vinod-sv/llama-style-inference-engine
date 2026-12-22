@@ -31,6 +31,10 @@ if(BUILD_TESTING)
     add_test(NAME config COMMAND check_config
         "${CMAKE_CURRENT_SOURCE_DIR}/checkpoints/SmolLM2-135M-Instruct/config.json")
 
+    add_executable(check_heads check_heads.cpp)
+    target_link_libraries(check_heads PRIVATE decoder)
+    add_test(NAME heads COMMAND check_heads)
+
     add_executable(check_workspace check_workspace.cpp)
     target_link_libraries(check_workspace PRIVATE decoder)
     add_test(NAME workspace COMMAND check_workspace)

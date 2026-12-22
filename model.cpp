@@ -27,14 +27,15 @@ Model::Model(ModelConfig config, std::vector<float> embedding_weights,
     if (layers.empty() || layers.size() != config_.num_hidden_layers) {
         throw std::invalid_argument("Decoder layer count must match num_hidden_layers");
     }
-    if (config_.num_attention_heads != 1 || config_.num_key_value_heads != 1 || config_.tie_word_embeddings) {
-        throw std::invalid_argument("Execution currently requires single-head attention and untied embeddings");
+    if (config_.tie_word_embeddings) {
+        throw std::invalid_argument("Execution currently requires untied embeddings");
     }
     // The model owns the embedding table. Each decoder layer takes ownership of its own weights.
     layers_.reserve(layers.size());
     for (auto& weights : layers) {
         layers_.emplace_back(std::move(weights), width, config_.intermediate_size,
-                             config_.rms_norm_eps, config_.rope_theta);
+                             config_.rms_norm_eps, config_.rope_theta,
+                             config_.num_attention_heads, config_.num_key_value_heads);
     }
 }
 
@@ -129,9 +130,10 @@ std::vector<int> Model::generate(std::vector<int> ids, std::size_t new_tokens, C
     std::vector<int> newest;
     if (cached) {
         newest.resize(1);
+        const auto kv_width = config_.num_key_value_heads * config_.head_dim();
         for (auto& layer : state.cache) {
-            layer.keys.reserve(tokens * hidden_size());
-            layer.values.reserve(tokens * hidden_size());
+            layer.keys.reserve(tokens * kv_width);
+            layer.values.reserve(tokens * kv_width);
         }
     }
 

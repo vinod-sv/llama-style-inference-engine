@@ -1,5 +1,7 @@
 #pragma once
 
+#include "attention.h"
+
 #include <cstddef>
 #include <vector>
 
@@ -30,6 +32,7 @@ struct QkvProjection {
     std::vector<float> values;
 };
 
+// Cache rows store only kv_heads * head_dim features per token.
 // Each layer retains its own rotated keys and unrotated values across decode steps.
 struct LayerKVCache {
     std::vector<float> keys;
@@ -48,7 +51,7 @@ struct DecoderWorkspace {
 class DecoderLayer {
 public:
     DecoderLayer(DecoderLayerWeights weights, std::size_t hidden_size, std::size_t intermediate_size,
-                 float rms_norm_eps, float rope_theta);
+                 float rms_norm_eps, float rope_theta, std::size_t query_heads = 1, std::size_t kv_heads = 1);
 
     // Each stage starts from the hidden rows entering this layer.
     std::vector<float> normalize_for_attention(const std::vector<float>& hidden) const;
@@ -81,4 +84,5 @@ private:
     std::size_t intermediate_size_;
     float rms_norm_eps_;
     float rope_theta_;
+    AttentionLayout layout_;
 };

@@ -9,12 +9,14 @@
 #include <utility>
 
 DecoderLayer::DecoderLayer(DecoderLayerWeights weights, std::size_t hidden_size,
-                           std::size_t intermediate_size, float rms_norm_eps, float rope_theta)
+                           std::size_t intermediate_size, float rms_norm_eps, float rope_theta,
+                           std::size_t query_heads, std::size_t kv_heads)
     : weights_(std::move(weights)), hidden_size_(hidden_size),
       intermediate_size_(intermediate_size),
-      rms_norm_eps_(rms_norm_eps), rope_theta_(rope_theta) {
-    if (hidden_size_ == 0 || hidden_size_ % 2 != 0) {
-        throw std::invalid_argument("Single-head RoPE needs a positive even hidden size");
+      rms_norm_eps_(rms_norm_eps), rope_theta_(rope_theta),
+      layout_(hidden_size, query_heads, kv_heads) {
+    if (layout_.head_dim % 2 != 0) {
+        throw std::invalid_argument("RoPE requires an even head_dim");
     }
     if (!std::isfinite(rms_norm_eps_) || rms_norm_eps_ <= 0.0f) {
         throw std::invalid_argument("RMSNorm epsilon must be finite and positive");
@@ -37,9 +39,11 @@ DecoderLayer::DecoderLayer(DecoderLayerWeights weights, std::size_t hidden_size,
             throw std::invalid_argument("Projection shape does not match model dimensions");
         }
     };
-    for (const auto* weight : {&weights_.q_proj, &weights_.k_proj, &weights_.v_proj, &weights_.o_proj}) {
+    for (const auto* weight : {&weights_.q_proj, &weights_.o_proj}) {
         check_projection(*weight, hidden_size_, hidden_size_);
     }
+    check_projection(weights_.k_proj, layout_.kv_width(), hidden_size_);
+    check_projection(weights_.v_proj, layout_.kv_width(), hidden_size_);
     check_projection(weights_.gate_proj, intermediate_size_, hidden_size_);
     check_projection(weights_.up_proj, intermediate_size_, hidden_size_);
     check_projection(weights_.down_proj, hidden_size_, intermediate_size_);
@@ -59,8 +63,7 @@ QkvProjection DecoderLayer::project_qkv(const std::vector<float>& hidden) const 
 }
 
 QueryKey DecoderLayer::rotate_query_key(QueryKey qk) const {
-    // In the single-head model, each head spans the full hidden width.
-    apply_rope(qk.queries, qk.keys, hidden_size_, rope_theta_);
+    apply_rope(qk.queries, qk.keys, layout_, rope_theta_);
     return qk;
 }
 
@@ -70,12 +73,12 @@ QueryKey DecoderLayer::rotary_query_key(const std::vector<float>& hidden) const 
 
 std::vector<float> DecoderLayer::scores_from_qk(QueryKey qk) const {
     const auto rotated = rotate_query_key(std::move(qk));
-    return causal_attention_scores(rotated.queries, rotated.keys, hidden_size_);
+    return causal_attention_scores(rotated.queries, rotated.keys, layout_);
 }
 
 std::vector<float> DecoderLayer::weights_from_qk(QueryKey qk) const {
     const auto tokens = qk.queries.size() / hidden_size_;
-    return masked_softmax(scores_from_qk(std::move(qk)), tokens);
+    return masked_softmax(scores_from_qk(std::move(qk)), tokens, layout_.query_heads);
 }
 
 std::vector<float> DecoderLayer::attention_scores(const std::vector<float>& hidden) const {
@@ -90,7 +93,7 @@ std::vector<float> DecoderLayer::attention_output(const std::vector<float>& hidd
     auto projections = project_qkv(hidden);
     // Rotate only Q and K. V carries the features mixed by the attention weights.
     const auto weights = weights_from_qk(std::move(projections.qk));
-    return weighted_sum_values(weights, projections.values, hidden_size_);
+    return weighted_sum_values(weights, projections.values, layout_);
 }
 
 std::vector<float> DecoderLayer::project_attention_output(const std::vector<float>& hidden) const {
@@ -170,8 +173,8 @@ void DecoderLayer::forward_in_place(DecoderWorkspace& work, LayerKVCache* cache)
     linear(normalized, weights_.k_proj, hidden_size_, 0, keys);
     linear(normalized, weights_.v_proj, hidden_size_, 0, values);
     // Position zero of this chunk follows the last cached token. Never rotate old keys again.
-    const auto past = cache ? cache->keys.size() / hidden_size_ : 0;
-    apply_rope(queries, keys, hidden_size_, rope_theta_, past);
+    const auto past = cache ? cache->keys.size() / layout_.kv_width() : 0;
+    apply_rope(queries, keys, layout_, rope_theta_, past);
     if (cache) {
         cache->keys.insert(cache->keys.end(), keys.begin(), keys.end());
         cache->values.insert(cache->values.end(), values.begin(), values.end());
@@ -179,7 +182,7 @@ void DecoderLayer::forward_in_place(DecoderWorkspace& work, LayerKVCache* cache)
 
     // Q becomes the weighted sum of V. The normalized input is free for score rows.
     causal_attention_in_place(queries, cache ? cache->keys : keys, cache ? cache->values : values,
-                              hidden_size_, normalized, past);
+                              layout_, normalized, past);
     auto& update = values;
     linear(queries, weights_.o_proj, hidden_size_, 0, update);
     for (std::size_t i = 0; i < hidden.size(); ++i) {
