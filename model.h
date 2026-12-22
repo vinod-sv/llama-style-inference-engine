@@ -58,7 +58,8 @@ public:
     DecodeState start_sequence() const;
     // Pass only new IDs when caching. The returned row lasts until the next state update.
     const std::vector<float>& next_logits(const std::vector<int>& ids, DecodeState& state) const;
-    // Return the prompt followed by exactly new_tokens predictions (greedy by default).
+    // Append up to new_tokens predictions, including the first generated EOS.
+    // A full context returns the prompt unchanged. An oversized prompt is rejected.
     std::vector<int> generate(std::vector<int> ids, std::size_t new_tokens,
                               CacheMode mode = CacheMode::Enabled, SamplingConfig sampling = {}) const;
 

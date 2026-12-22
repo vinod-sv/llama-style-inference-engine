@@ -46,4 +46,8 @@ if(BUILD_TESTING)
     add_executable(check_workspace check_workspace.cpp)
     target_link_libraries(check_workspace PRIVATE decoder)
     add_test(NAME workspace COMMAND check_workspace)
+
+    add_executable(check_generation check_generation.cpp)
+    target_link_libraries(check_generation PRIVATE decoder)
+    add_test(NAME generation COMMAND check_generation)
 endif()
