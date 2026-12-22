@@ -64,11 +64,10 @@ std::size_t Model::greedy_next_token(const std::vector<int>& ids) const {
     if (ids.empty()) {
         throw std::invalid_argument("Next-token selection needs a nonempty prompt");
     }
-    const auto scores = logits(ids);
-    // Only the last row predicts what follows the entire prompt. Softmax preserves rank.
-    const auto last_row = scores.end() - vocab_size();
-    // The first maximum gives the lowest token ID when scores tie.
-    return std::max_element(last_row, scores.end()) - last_row;
+    // Only the last hidden row predicts the next token, so project it to [1, vocab_size].
+    const auto scores = linear(final_rmsnorm(ids), lm_head_, hidden_size(), ids.size() - 1);
+    // Softmax preserves rank. The first maximum gives the lowest token ID on ties.
+    return std::max_element(scores.begin(), scores.end()) - scores.begin();
 }
 
 std::vector<int> Model::generate(std::vector<int> ids, std::size_t new_tokens) const {
