@@ -2,6 +2,7 @@
 
 #include "decoder_layer.h"
 #include "rmsnorm.h"
+#include "sampler.h"
 
 #include <cstddef>
 #include <vector>
@@ -43,9 +44,9 @@ public:
     DecodeState start_sequence() const;
     // Pass only new IDs when caching. The returned row lasts until the next state update.
     const std::vector<float>& next_logits(const std::vector<int>& ids, DecodeState& state) const;
-    // Return the prompt followed by exactly new_tokens greedy predictions.
+    // Return the prompt followed by exactly new_tokens predictions (greedy by default).
     std::vector<int> generate(std::vector<int> ids, std::size_t new_tokens,
-                              CacheMode mode = CacheMode::Enabled) const;
+                              CacheMode mode = CacheMode::Enabled, SamplingConfig sampling = {}) const;
 
 private:
     void forward_into(const std::vector<int>& ids, DecodeState& state) const;

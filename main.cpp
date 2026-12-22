@@ -5,9 +5,32 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <stdexcept>
 #include <string_view>
 
-void print_rows(const std::vector<float>& rows, std::size_t width) {
+template<class T>
+bool parse_number(std::string_view text, T& value) {
+    const auto end = text.data() + text.size();
+    const auto result = std::from_chars(text.data(), end, value);
+    return result.ec == std::errc{} && result.ptr == end;
+}
+
+bool parse_sampling(int argc, char* argv[], int start, SamplingConfig& config) {
+    for (int i = start; i < argc; i += 2) {
+        if (i + 1 == argc) return false;
+        const std::string_view option = argv[i];
+        const auto value = argv[i + 1];
+        if (option == "--temperature" && parse_number(value, config.temperature)) continue;
+        if (option == "--top-k" && parse_number(value, config.top_k)) continue;
+        if (option == "--top-p" && parse_number(value, config.top_p)) continue;
+        if (option == "--seed" && parse_number(value, config.seed)) continue;
+        return false;
+    }
+    return true;
+}
+
+template<class T>
+void print_rows(const std::vector<T>& rows, std::size_t width) {
     for (std::size_t i = 0; i < rows.size(); ++i) {
         std::cout << rows[i] << ((i + 1) % width == 0 ? '\n' : ' ');
     }
@@ -30,10 +53,12 @@ int main(int argc, char* argv[]) {
     // Layer options inspect layer 0. Model options run the whole stack.
     const DecoderLayer& layer = model.layer(0);
     std::size_t new_tokens = 0;
+    SamplingConfig sampling;
     struct Command {
         std::string_view option;
         std::function<void()> run;
         bool takes_count = false;
+        bool accepts_sampling = false;
     };
     // argv[1] selects one callback. The layer computes the prerequisites for
     // that stage, so --weights also runs RMSNorm, Q/K projection, RoPE and scoring.
@@ -66,8 +91,12 @@ int main(int argc, char* argv[]) {
         {"--final-rmsnorm", [&] { print_rows(model.final_rmsnorm(token_ids), width); }},
         {"--logits", [&] { print_rows(model.logits(token_ids), model.vocab_size()); }},
         {"--next-token", [&] { std::cout << model.greedy_next_token(token_ids) << '\n'; }},
+        {"--probabilities", [&] {
+            DecodeState state;
+            print_rows(Sampler(sampling).probabilities(model.next_logits(token_ids, state)), model.vocab_size());
+        }, false, true},
         {"--generate", [&] {
-            const auto sequence = model.generate(token_ids, new_tokens);
+            const auto sequence = model.generate(token_ids, new_tokens, CacheMode::Enabled, sampling);
             for (auto i = token_ids.size(); i < sequence.size(); ++i) {
                 if (i != token_ids.size()) {
                     std::cout << ' ';
@@ -75,23 +104,21 @@ int main(int argc, char* argv[]) {
                 std::cout << sequence[i];
             }
             std::cout << '\n';
-        }, true},
+        }, true, true},
     };
 
     for (const auto& command : commands) {
-        if (command.option != argv[1] || argc != (command.takes_count ? 3 : 2)) {
-            continue;
+        if (command.option != argv[1]) continue;
+        if (command.takes_count && (argc < 3 || !parse_number(argv[2], new_tokens))) break;
+        const int start = command.takes_count ? 3 : 2;
+        if (argc > start && (!command.accepts_sampling || !parse_sampling(argc, argv, start, sampling))) break;
+        try {
+            command.run();
+            return 0;
+        } catch (const std::exception& error) {
+            std::cerr << error.what() << '\n';
+            return 1;
         }
-        if (command.takes_count) {
-            const std::string_view count = argv[2];
-            const auto end = count.data() + count.size();
-            const auto result = std::from_chars(count.data(), end, new_tokens);
-            if (result.ec != std::errc{} || result.ptr != end) {
-                break;
-            }
-        }
-        command.run();
-        return 0;
     }
 
     // Generate usage from the same table so new options appear automatically.
@@ -104,6 +131,7 @@ int main(int argc, char* argv[]) {
         }
         separator = " | ";
     }
-    std::cerr << "]\n";
+    std::cerr << "]\nFor --generate and --probabilities: [--temperature T] [--top-k K] "
+                 "[--top-p P] [--seed N]\nTemperature defaults to 0 (greedy).\n";
     return 1;
 }

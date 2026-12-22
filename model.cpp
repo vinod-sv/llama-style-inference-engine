@@ -98,7 +98,9 @@ const std::vector<float>& Model::next_logits(const std::vector<int>& ids, Decode
     return scores;
 }
 
-std::vector<int> Model::generate(std::vector<int> ids, std::size_t new_tokens, CacheMode mode) const {
+std::vector<int> Model::generate(std::vector<int> ids, std::size_t new_tokens, CacheMode mode,
+                                 SamplingConfig sampling) const {
+    Sampler sampler(sampling);
     if (new_tokens == 0) return ids;
     if (ids.empty()) throw std::invalid_argument("Next-token selection needs a nonempty prompt");
     if (new_tokens > ids.max_size() - ids.size()) {
@@ -133,7 +135,7 @@ std::vector<int> Model::generate(std::vector<int> ids, std::size_t new_tokens, C
     // Prefill the prompt once. Later queries attend to cached rows plus their own K/V.
     for (std::size_t step = 0; step < new_tokens; ++step) {
         const auto& input = cached && step > 0 ? newest : ids;
-        const auto next = argmax(next_logits(input, state));
+        const auto next = sampler.sample(next_logits(input, state));
         if (next > std::numeric_limits<int>::max()) {
             throw std::overflow_error("Predicted token ID does not fit in an int");
         }

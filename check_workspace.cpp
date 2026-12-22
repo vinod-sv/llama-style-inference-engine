@@ -39,6 +39,13 @@ int main() {
         if (ids != generated) throw std::runtime_error("Reused workspace changed generation");
     }
 
+    const SamplingConfig sampling{1.5, 2, 0.95, 42};
+    const std::vector<int> prompt{2, 0, 2, 1};
+    if (model.generate(prompt, 20, CacheMode::Enabled, sampling) !=
+        model.generate(prompt, 20, CacheMode::Disabled, sampling)) {
+        throw std::runtime_error("Caching changed seeded generation");
+    }
+
     // Split at a nonzero position to check RoPE offsets and masking within a chunk.
     LayerKVCache layer_cache;
     work.hidden = model.embed_tokens({2, 0});

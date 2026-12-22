@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 project(transformer_inference_engine LANGUAGES CXX)
 
-add_library(decoder STATIC demo_model.cpp model.cpp decoder_layer.cpp embedding.cpp rmsnorm.cpp linear.cpp attention.cpp rope.cpp)
+add_library(decoder STATIC demo_model.cpp model.cpp sampler.cpp decoder_layer.cpp embedding.cpp rmsnorm.cpp linear.cpp attention.cpp rope.cpp)
 target_compile_features(decoder PUBLIC cxx_std_17)
 
 add_executable(${PROJECT_NAME} main.cpp)
