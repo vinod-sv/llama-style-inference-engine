@@ -1,9 +1,16 @@
 #include "demo_model.h"
+#include "tokenizer.h"
+
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 #include <charconv>
 #include <functional>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <stdexcept>
 #include <string_view>
@@ -36,7 +43,41 @@ void print_rows(const std::vector<T>& rows, std::size_t width) {
     }
 }
 
+static void tokenize(const std::string& path, bool encode, bool skip_special) {
+#ifdef _WIN32
+    // Preserve CRLF and control bytes in redirected UTF-8 text.
+    _setmode(_fileno(stdin), _O_BINARY);
+    _setmode(_fileno(stdout), _O_BINARY);
+#endif
+    const Tokenizer tokenizer(path);
+    if (encode) {
+        const std::string text(std::istreambuf_iterator<char>{std::cin}, {});
+        const auto ids = tokenizer.encode(text);
+        print_rows(ids, ids.size());
+    } else {
+        std::vector<int> ids;
+        std::string field;
+        while (std::cin >> field) {
+            int id;
+            if (!parse_number(field, id)) throw std::invalid_argument("Expected integer token IDs");
+            ids.push_back(id);
+        }
+        std::cout << tokenizer.decode(ids, skip_special);
+    }
+}
+
 int main(int argc, char* argv[]) {
+    const std::string_view option = argc > 1 ? argv[1] : "";
+    if ((argc == 3 && (option == "--encode" || option == "--decode")) ||
+        (argc == 4 && option == "--decode" && std::string_view(argv[3]) == "--skip-special-tokens")) {
+        try {
+            tokenize(argv[2], option == "--encode", argc == 4);
+            return 0;
+        } catch (const std::exception& error) {
+            std::cerr << error.what() << '\n';
+            return 1;
+        }
+    }
     // Print enough digits for the Python checker to recover each FP32 value exactly.
     std::cout << std::setprecision(std::numeric_limits<float>::max_digits10);
     if (argc >= 5 && std::string_view(argv[1]) == "--checkpoint-logits") {
@@ -153,7 +194,8 @@ int main(int argc, char* argv[]) {
     }
 
     // Generate usage from the same table so new options appear automatically.
-    std::cerr << "Usage: transformer_inference_engine [--checkpoint-logits CONFIG WEIGHTS ID... | --check-config FILE | ";
+    std::cerr << "Usage: transformer_inference_engine [--encode TOKENIZER | --decode TOKENIZER [--skip-special-tokens] | "
+                 "--checkpoint-logits CONFIG WEIGHTS ID... | --check-config FILE | ";
     const char* separator = "";
     for (const auto& command : commands) {
         std::cerr << separator << command.option;

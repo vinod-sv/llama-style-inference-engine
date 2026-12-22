@@ -2,14 +2,22 @@
 
 import subprocess
 import sys
+from pathlib import Path
 
 import torch
 from safetensors.torch import load_file
-from transformers import LlamaConfig, LlamaForCausalLM
+from transformers import AutoTokenizer, LlamaConfig, LlamaForCausalLM
 
 
-engine, config_path, weights_path = sys.argv[1:]
+engine, config_path, weights_path, *extra = sys.argv[1:]
 ids = [1, 314, 159, 265, 314]
+if extra:
+    tokenizer_path, = extra
+    tokenizer = AutoTokenizer.from_pretrained(Path(tokenizer_path).parent, local_files_only=True)
+    prompt = "The capital of France is"
+    encoded = subprocess.check_output([engine, "--encode", tokenizer_path], input=prompt.encode())
+    ids = list(map(int, encoded.split()))
+    assert ids == tokenizer.encode(prompt)
 output = subprocess.check_output(
     [engine, "--checkpoint-logits", config_path, weights_path, *map(str, ids)], text=True
 )
@@ -27,5 +35,10 @@ with torch.inference_mode():
 
 torch.testing.assert_close(actual, expected, atol=1e-3, rtol=1e-5)
 assert actual.argmax() == expected.argmax()
+if extra:
+    prediction = str(actual.argmax().item()).encode()
+    decoded = subprocess.check_output([engine, "--decode", tokenizer_path], input=prediction).decode()
+    assert decoded == tokenizer.decode([expected.argmax().item()])
+    print(f"Prompt and prediction: {prompt + decoded!a}")
 print(f"{actual.numel()} logits match Transformers. Max absolute error "
       f"{(actual - expected).abs().max():.6g}, next ID {actual.argmax()}.")
