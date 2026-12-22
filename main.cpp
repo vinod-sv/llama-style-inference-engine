@@ -13,7 +13,9 @@
 #include <iostream>
 #include <iterator>
 #include <limits>
+#include <optional>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 
 template<class T>
@@ -23,16 +25,17 @@ bool parse_number(std::string_view text, T& value) {
     return result.ec == std::errc{} && result.ptr == end;
 }
 
+bool sampling_option(std::string_view option, std::string_view value, SamplingConfig& config) {
+    if (option == "--temperature") return parse_number(value, config.temperature);
+    if (option == "--top-k") return parse_number(value, config.top_k);
+    if (option == "--top-p") return parse_number(value, config.top_p);
+    if (option == "--seed") return parse_number(value, config.seed);
+    return false;
+}
+
 bool parse_sampling(int argc, char* argv[], int start, SamplingConfig& config) {
     for (int i = start; i < argc; i += 2) {
-        if (i + 1 == argc) return false;
-        const std::string_view option = argv[i];
-        const auto value = argv[i + 1];
-        if (option == "--temperature" && parse_number(value, config.temperature)) continue;
-        if (option == "--top-k" && parse_number(value, config.top_k)) continue;
-        if (option == "--top-p" && parse_number(value, config.top_p)) continue;
-        if (option == "--seed" && parse_number(value, config.seed)) continue;
-        return false;
+        if (i + 1 == argc || !sampling_option(argv[i], argv[i + 1], config)) return false;
     }
     return true;
 }
@@ -70,8 +73,83 @@ static void tokenize(const std::string& path, bool encode, bool skip_special) {
     }
 }
 
+static constexpr char text_usage[] =
+    "Usage: transformer_inference_engine (--chat TEXT [--system TEXT] | --complete TEXT)\n"
+    "  [--max-new-tokens N] [--show-ids] [--config FILE] [--weights FILE]\n"
+    "  [--tokenizer FILE] [--tokenizer-config FILE] [--temperature T] [--top-k K] [--top-p P] [--seed N]\n"
+    "Use - for UTF-8 stdin. Defaults to greedy decoding with up to 64 new tokens.\n";
+
+static void generate_text(int argc, char* argv[], bool chat) {
+    if (argc < 3) throw std::invalid_argument(text_usage);
+    std::string config = "checkpoints/SmolLM2-135M-Instruct/config.json";
+    std::string weights = "build/model.safetensors";
+    std::string tokenizer_path = "build/tokenizer.json";
+    std::string tokenizer_config = "build/tokenizer_config.json";
+    std::optional<std::string> system;
+    std::size_t budget = 64;
+    SamplingConfig sampling;
+    bool show_ids = false;
+    for (int i = 3; i < argc; ++i) {
+        const std::string_view option = argv[i];
+        if (option == "--show-ids") {
+            show_ids = true;
+            continue;
+        }
+        if (++i == argc) throw std::invalid_argument(text_usage);
+        const auto value = argv[i];
+        if (option == "--config") config = value;
+        else if (option == "--weights") weights = value;
+        else if (option == "--tokenizer") tokenizer_path = value;
+        else if (chat && option == "--tokenizer-config") tokenizer_config = value;
+        else if (chat && option == "--system") system = value;
+        else if (option == "--max-new-tokens") {
+            if (!parse_number(value, budget)) throw std::invalid_argument("Invalid --max-new-tokens");
+        } else if (!sampling_option(option, value, sampling)) {
+            throw std::invalid_argument(text_usage);
+        }
+    }
+
+    binary_stdio();
+    std::string prompt = argv[2];
+    if (prompt == "-") prompt.assign(std::istreambuf_iterator<char>{std::cin}, {});
+    if (chat) {
+        std::vector<ChatMessage> messages;
+        if (system) messages.push_back({"system", *system});
+        messages.push_back({"user", prompt});
+        prompt = ChatTemplate(tokenizer_config).render(messages, true);
+    }
+    const Tokenizer tokenizer(tokenizer_path);
+    const auto ids = tokenizer.encode(prompt);
+    if (ids.empty()) throw std::invalid_argument("Prompt encoded to zero tokens");
+    const auto model = Model::load(config, weights);
+    if (model.vocab_size() != tokenizer.vocab_size()) {
+        throw std::invalid_argument("Model and tokenizer vocabulary sizes differ");
+    }
+    const auto sequence = model.generate(ids, budget, CacheMode::Enabled, sampling);
+    const std::vector<int> reply(sequence.begin() + ids.size(), sequence.end());
+    if (show_ids) {
+        for (const auto* row : {&ids, &reply}) {
+            for (std::size_t i = 0; i < row->size(); ++i) {
+                if (i) std::cerr << ' ';
+                std::cerr << (*row)[i];
+            }
+            std::cerr << '\n';
+        }
+    }
+    std::cout << tokenizer.decode(reply, true);
+}
+
 int main(int argc, char* argv[]) {
     const std::string_view option = argc > 1 ? argv[1] : "";
+    if (option == "--chat" || option == "--complete") {
+        try {
+            generate_text(argc, argv, option == "--chat");
+            return 0;
+        } catch (const std::exception& error) {
+            std::cerr << error.what() << '\n';
+            return 1;
+        }
+    }
     const bool render = option == "--render-chat" &&
         (argc == 3 || (argc == 4 && std::string_view(argv[3]) == "--add-generation-prompt"));
     if (render || (argc == 3 && (option == "--encode" || option == "--decode")) ||
@@ -206,7 +284,7 @@ int main(int argc, char* argv[]) {
     }
 
     // Generate usage from the same table so new options appear automatically.
-    std::cerr << "Usage: transformer_inference_engine [--render-chat TOKENIZER_CONFIG [--add-generation-prompt] | "
+    std::cerr << text_usage << "Usage: transformer_inference_engine [--render-chat TOKENIZER_CONFIG [--add-generation-prompt] | "
                  "--encode TOKENIZER | --decode TOKENIZER [--skip-special-tokens] | "
                  "--checkpoint-logits CONFIG WEIGHTS ID... | --check-config FILE | ";
     const char* separator = "";

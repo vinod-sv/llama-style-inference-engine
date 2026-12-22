@@ -23,6 +23,10 @@ endif()
 target_compile_features(decoder PUBLIC cxx_std_17)
 
 add_executable(${PROJECT_NAME} main.cpp)
+if(MSVC)
+    # Preserve Unicode prompts in narrow argv on Windows.
+    target_sources(${PROJECT_NAME} PRIVATE utf8.manifest)
+endif()
 target_link_libraries(${PROJECT_NAME} PRIVATE decoder)
 
 # Keep allocation instrumentation out of the timed executable.
