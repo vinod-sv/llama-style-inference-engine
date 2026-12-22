@@ -4,7 +4,7 @@ project(transformer_inference_engine LANGUAGES CXX)
 find_package(nlohmann_json 3.11 QUIET)
 add_library(decoder STATIC demo_model.cpp model.cpp model_config.cpp checkpoint.cpp safetensors.cpp
     sampler.cpp decoder_layer.cpp embedding.cpp rmsnorm.cpp linear.cpp attention.cpp rope.cpp
-    tokenizer.cpp tokenizer_unicode.cpp)
+    tokenizer.cpp tokenizer_unicode.cpp chat_template.cpp)
 if(WIN32)
     target_link_libraries(decoder PRIVATE icu)
 else()

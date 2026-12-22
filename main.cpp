@@ -1,3 +1,4 @@
+#include "chat_template.h"
 #include "demo_model.h"
 #include "tokenizer.h"
 
@@ -43,12 +44,15 @@ void print_rows(const std::vector<T>& rows, std::size_t width) {
     }
 }
 
-static void tokenize(const std::string& path, bool encode, bool skip_special) {
+static void binary_stdio() {
 #ifdef _WIN32
     // Preserve CRLF and control bytes in redirected UTF-8 text.
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
 #endif
+}
+
+static void tokenize(const std::string& path, bool encode, bool skip_special) {
     const Tokenizer tokenizer(path);
     if (encode) {
         const std::string text(std::istreambuf_iterator<char>{std::cin}, {});
@@ -68,10 +72,18 @@ static void tokenize(const std::string& path, bool encode, bool skip_special) {
 
 int main(int argc, char* argv[]) {
     const std::string_view option = argc > 1 ? argv[1] : "";
-    if ((argc == 3 && (option == "--encode" || option == "--decode")) ||
+    const bool render = option == "--render-chat" &&
+        (argc == 3 || (argc == 4 && std::string_view(argv[3]) == "--add-generation-prompt"));
+    if (render || (argc == 3 && (option == "--encode" || option == "--decode")) ||
         (argc == 4 && option == "--decode" && std::string_view(argv[3]) == "--skip-special-tokens")) {
         try {
-            tokenize(argv[2], option == "--encode", argc == 4);
+            binary_stdio();
+            if (render) {
+                const ChatTemplate chat(argv[2]);
+                std::cout << chat.render(read_messages(std::cin), argc == 4);
+            } else {
+                tokenize(argv[2], option == "--encode", argc == 4);
+            }
             return 0;
         } catch (const std::exception& error) {
             std::cerr << error.what() << '\n';
@@ -194,7 +206,8 @@ int main(int argc, char* argv[]) {
     }
 
     // Generate usage from the same table so new options appear automatically.
-    std::cerr << "Usage: transformer_inference_engine [--encode TOKENIZER | --decode TOKENIZER [--skip-special-tokens] | "
+    std::cerr << "Usage: transformer_inference_engine [--render-chat TOKENIZER_CONFIG [--add-generation-prompt] | "
+                 "--encode TOKENIZER | --decode TOKENIZER [--skip-special-tokens] | "
                  "--checkpoint-logits CONFIG WEIGHTS ID... | --check-config FILE | ";
     const char* separator = "";
     for (const auto& command : commands) {
