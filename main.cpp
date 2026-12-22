@@ -37,6 +37,20 @@ void print_rows(const std::vector<T>& rows, std::size_t width) {
 }
 
 int main(int argc, char* argv[]) {
+    if (argc == 3 && std::string_view(argv[1]) == "--check-config") {
+        try {
+            const auto config = ModelConfig::load(argv[2]);
+            std::cout << "Llama: " << config.num_hidden_layers << " layers, "
+                      << config.hidden_size << " hidden, " << config.num_attention_heads
+                      << " query heads, " << config.num_key_value_heads << " KV heads, "
+                      << config.head_dim() << " features per head, "
+                      << config.max_position_embeddings << " context tokens\n";
+            return 0;
+        } catch (const std::exception& error) {
+            std::cerr << argv[2] << ": " << error.what() << '\n';
+            return 1;
+        }
+    }
     const Model model = make_demo_model();
     const auto width = model.hidden_size();
     // Token 2 starts with the same embedding at positions 0 and 2, but its context differs.
@@ -122,7 +136,7 @@ int main(int argc, char* argv[]) {
     }
 
     // Generate usage from the same table so new options appear automatically.
-    std::cerr << "Usage: transformer_inference_engine [";
+    std::cerr << "Usage: transformer_inference_engine [--check-config FILE | ";
     const char* separator = "";
     for (const auto& command : commands) {
         std::cerr << separator << command.option;

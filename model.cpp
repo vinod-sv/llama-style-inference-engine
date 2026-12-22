@@ -24,8 +24,11 @@ Model::Model(ModelConfig config, std::vector<float> embedding_weights,
     if (final_rmsnorm_scale_.size() != width) {
         throw std::invalid_argument("Final RMSNorm needs one scale per hidden feature");
     }
-    if (layers.empty()) {
-        throw std::invalid_argument("Expected at least one decoder layer");
+    if (layers.empty() || layers.size() != config_.num_hidden_layers) {
+        throw std::invalid_argument("Decoder layer count must match num_hidden_layers");
+    }
+    if (config_.num_attention_heads != 1 || config_.num_key_value_heads != 1 || config_.tie_word_embeddings) {
+        throw std::invalid_argument("Execution currently requires single-head attention and untied embeddings");
     }
     // The model owns the embedding table. Each decoder layer takes ownership of its own weights.
     layers_.reserve(layers.size());

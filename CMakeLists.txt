@@ -1,7 +1,17 @@
 cmake_minimum_required(VERSION 3.16)
 project(transformer_inference_engine LANGUAGES CXX)
 
-add_library(decoder STATIC demo_model.cpp model.cpp sampler.cpp decoder_layer.cpp embedding.cpp rmsnorm.cpp linear.cpp attention.cpp rope.cpp)
+find_package(nlohmann_json 3.11 QUIET)
+add_library(decoder STATIC demo_model.cpp model.cpp model_config.cpp sampler.cpp decoder_layer.cpp embedding.cpp rmsnorm.cpp linear.cpp attention.cpp rope.cpp)
+if(nlohmann_json_FOUND)
+    target_link_libraries(decoder PRIVATE nlohmann_json::nlohmann_json)
+else()
+    file(DOWNLOAD https://raw.githubusercontent.com/nlohmann/json/v3.12.0/single_include/nlohmann/json.hpp
+        "${CMAKE_CURRENT_BINARY_DIR}/include/nlohmann/json.hpp"
+        EXPECTED_HASH SHA256=aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63
+        TLS_VERIFY ON)
+    target_include_directories(decoder PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/include")
+endif()
 target_compile_features(decoder PUBLIC cxx_std_17)
 
 add_executable(${PROJECT_NAME} main.cpp)
@@ -16,6 +26,11 @@ target_link_libraries(profile_memory PRIVATE decoder)
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(check_config check_config.cpp)
+    target_link_libraries(check_config PRIVATE decoder)
+    add_test(NAME config COMMAND check_config
+        "${CMAKE_CURRENT_SOURCE_DIR}/checkpoints/SmolLM2-135M-Instruct/config.json")
+
     add_executable(check_workspace check_workspace.cpp)
     target_link_libraries(check_workspace PRIVATE decoder)
     add_test(NAME workspace COMMAND check_workspace)

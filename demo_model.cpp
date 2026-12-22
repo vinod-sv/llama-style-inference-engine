@@ -10,7 +10,8 @@ Model make_demo_model() {
         -0.5f,  1.5f,  0.0f, -1.0f,  // token 1
          3.0f,  0.0f, -2.5f,  0.5f,  // token 2
     };
-    std::vector<DecoderLayerWeights> layers(2);
+    config.num_hidden_layers = 2;
+    std::vector<DecoderLayerWeights> layers(config.num_hidden_layers);
     auto& layer = layers.front();
     layer.pre_attention_rmsnorm_scale = {1.0f, 0.5f, 1.5f, 1.0f};
     layer.post_attention_rmsnorm_scale = {0.75f, 1.25f, 0.5f, 1.5f};

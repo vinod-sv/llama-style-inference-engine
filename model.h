@@ -5,6 +5,8 @@
 #include "sampler.h"
 
 #include <cstddef>
+#include <optional>
+#include <string>
 #include <vector>
 
 struct ModelConfig {
@@ -13,6 +15,17 @@ struct ModelConfig {
     std::size_t intermediate_size;
     float rms_norm_eps = kRmsNormEpsilon;
     float rope_theta = 10000.0f;
+    std::size_t num_hidden_layers = 1;
+    std::size_t num_attention_heads = 1;
+    std::size_t num_key_value_heads = 1;
+    std::size_t max_position_embeddings = 0;  // No fixed limit for the demo.
+    bool tie_word_embeddings = false;
+    std::optional<int> bos_token_id;
+    std::optional<int> pad_token_id;
+    std::vector<int> eos_token_ids;
+
+    std::size_t head_dim() const { return hidden_size / num_attention_heads; }
+    static ModelConfig load(const std::string& path);
 };
 
 enum class CacheMode { Disabled, Enabled };
