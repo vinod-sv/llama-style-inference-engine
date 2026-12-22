@@ -106,6 +106,14 @@ const std::vector<float>& Model::next_logits(const std::vector<int>& ids, Decode
 
 std::vector<int> Model::generate(std::vector<int> ids, std::size_t new_tokens, CacheMode mode,
                                  SamplingConfig sampling) const {
+    // A standalone single prediction has no later step to reuse its K/V.
+    auto state = mode == CacheMode::Enabled && new_tokens > 1 ? start_sequence() : DecodeState{};
+    generate_into(ids, new_tokens, sampling, state, 0);
+    return ids;
+}
+
+void Model::generate_into(std::vector<int>& ids, std::size_t new_tokens, SamplingConfig sampling,
+                          DecodeState& state, std::size_t processed) const {
     Sampler sampler(sampling);
     const auto limit = config_.max_position_embeddings;
     if (limit != 0) {
@@ -113,7 +121,7 @@ std::vector<int> Model::generate(std::vector<int> ids, std::size_t new_tokens, C
         // Bound the budget before adding lengths or reserving the KV cache.
         new_tokens = std::min(new_tokens, limit - ids.size());
     }
-    if (new_tokens == 0) return ids;
+    if (new_tokens == 0) return;
     if (ids.empty()) throw std::invalid_argument("Next-token selection needs a nonempty prompt");
     if (new_tokens > ids.max_size() - ids.size()) {
         throw std::length_error("Generated sequence is too large");
@@ -121,23 +129,22 @@ std::vector<int> Model::generate(std::vector<int> ids, std::size_t new_tokens, C
     // The last prediction reads every token except the one it will append.
     const auto tokens = ids.size() + new_tokens - 1;
     const auto wider = std::max(hidden_size(), intermediate_size());
-    // A single prediction has no later step to reuse its K/V.
-    const bool cached = mode == CacheMode::Enabled && new_tokens > 1;
-    auto state = cached ? start_sequence() : DecodeState{};
+    const bool cached = !state.cache.empty();
     auto& work = state.work;
     if (tokens > work.hidden.max_size() / wider) {
         throw std::length_error("Decoder workspace is too large");
     }
     ids.reserve(tokens + 1);
-    const auto rows = cached ? ids.size() : tokens;
+    const auto rows = cached ? ids.size() - processed : tokens;
     work.hidden.reserve(rows * hidden_size());
     work.normalized.reserve(std::max(rows * hidden_size(), tokens));
     work.queries.reserve(rows * wider);
     work.keys.reserve(rows * wider);
     work.values.reserve(std::max(rows * hidden_size(), vocab_size()));
-    std::vector<int> newest;
+    std::vector<int> chunk;
     if (cached) {
-        newest.resize(1);
+        if (processed) chunk.assign(ids.begin() + processed, ids.end());
+        else chunk.resize(1);
         const auto kv_width = config_.num_key_value_heads * config_.head_dim();
         for (auto& layer : state.cache) {
             layer.keys.reserve(tokens * kv_width);
@@ -148,7 +155,7 @@ std::vector<int> Model::generate(std::vector<int> ids, std::size_t new_tokens, C
     // Prefill the prompt once. Later queries attend to cached rows plus their own K/V.
     const auto& eos = config_.eos_token_ids;
     for (std::size_t step = 0; step < new_tokens; ++step) {
-        const auto& input = cached && step > 0 ? newest : ids;
+        const auto& input = cached && (processed || step > 0) ? chunk : ids;
         const auto next = sampler.sample(next_logits(input, state));
         if (next > std::numeric_limits<int>::max()) {
             throw std::overflow_error("Predicted token ID does not fit in an int");
@@ -156,7 +163,6 @@ std::vector<int> Model::generate(std::vector<int> ids, std::size_t new_tokens, C
         ids.push_back(static_cast<int>(next));
         // Prior chat turns may already contain EOS. Only a new prediction ends this turn.
         if (std::find(eos.begin(), eos.end(), ids.back()) != eos.end()) break;
-        if (cached) newest[0] = ids.back();
+        if (cached) chunk.assign(1, ids.back());
     }
-    return ids;
 }

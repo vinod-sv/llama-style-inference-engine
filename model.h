@@ -45,6 +45,7 @@ public:
           std::vector<DecoderLayerWeights> layers, std::vector<float> final_rmsnorm_scale,
           std::vector<float> lm_head);
     std::size_t vocab_size() const { return config_.vocab_size; }
+    std::size_t context_limit() const { return config_.max_position_embeddings; }
     std::size_t hidden_size() const { return config_.hidden_size; }
     std::size_t intermediate_size() const { return config_.intermediate_size; }
     const DecoderLayer& layer(std::size_t index) const { return layers_.at(index); }
@@ -64,6 +65,9 @@ public:
                               CacheMode mode = CacheMode::Enabled, SamplingConfig sampling = {}) const;
 
 private:
+    friend class Conversation;
+    void generate_into(std::vector<int>& ids, std::size_t new_tokens, SamplingConfig sampling,
+                       DecodeState& state, std::size_t processed) const;
     const std::vector<float>& output_weights() const {
         return config_.tie_word_embeddings ? embedding_weights_ : lm_head_;
     }

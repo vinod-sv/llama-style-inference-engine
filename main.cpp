@@ -1,10 +1,13 @@
 #include "chat_template.h"
+#include "conversation.h"
 #include "demo_model.h"
 #include "tokenizer.h"
 
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
+#else
+#include <unistd.h>
 #endif
 
 #include <charconv>
@@ -74,22 +77,69 @@ static void tokenize(const std::string& path, bool encode, bool skip_special) {
 }
 
 static constexpr char text_usage[] =
-    "Usage: transformer_inference_engine (--chat TEXT [--system TEXT] | --complete TEXT)\n"
+    "Usage: transformer_inference_engine (--chat TEXT | --interactive | --complete TEXT)\n"
+    "  [--system TEXT (chat modes)] [--context-limit N (interactive)]\n"
     "  [--max-new-tokens N] [--show-ids] [--config FILE] [--weights FILE]\n"
     "  [--tokenizer FILE] [--tokenizer-config FILE] [--temperature T] [--top-k K] [--top-p P] [--seed N]\n"
     "Use - for UTF-8 stdin. Defaults to greedy decoding with up to 64 new tokens.\n";
 
-static void generate_text(int argc, char* argv[], bool chat) {
-    if (argc < 3) throw std::invalid_argument(text_usage);
+static void print_ids(const std::vector<int>& prompt, const std::vector<int>& reply) {
+    for (const auto* row : {&prompt, &reply}) {
+        for (std::size_t i = 0; i < row->size(); ++i) {
+            if (i) std::cerr << ' ';
+            std::cerr << (*row)[i];
+        }
+        std::cerr << '\n';
+    }
+}
+
+static void interactive_chat(Conversation& conversation, bool show_ids) {
+#ifdef _WIN32
+    const bool terminal = _isatty(_fileno(stdin)) != 0;
+#else
+    const bool terminal = isatty(STDIN_FILENO);
+#endif
+    if (terminal) std::cerr << "One message per line. Commands: /edit TEXT, /reset, /exit\n";
+    std::string line;
+    for (;;) {
+        if (terminal) std::cerr << "You> ";
+        if (!std::getline(std::cin, line)) break;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty()) continue;
+        if (line == "/exit") break;
+        if (line == "/reset") {
+            conversation.reset();
+            if (terminal) std::cerr << "Conversation reset.\n";
+            continue;
+        }
+        try {
+            if (line == "/edit") throw std::invalid_argument("Use /edit TEXT");
+            const auto reply = line.rfind("/edit ", 0) == 0
+                ? conversation.edit_last(line.substr(6)) : conversation.send(line);
+            if (show_ids) print_ids(reply.prompt_ids, reply.reply_ids);
+            if (terminal) std::cerr << "Assistant> ";
+            std::cout << reply.text << '\n' << std::flush;
+        } catch (const std::logic_error& error) {
+            if (!terminal) throw;
+            std::cerr << error.what() << '\n';
+        }
+    }
+}
+
+static void generate_text(int argc, char* argv[], std::string_view mode) {
+    const bool interactive = mode == "--interactive";
+    const bool chat = mode != "--complete";
+    if (!interactive && argc < 3) throw std::invalid_argument(text_usage);
     std::string config = "checkpoints/SmolLM2-135M-Instruct/config.json";
     std::string weights = "build/model.safetensors";
     std::string tokenizer_path = "build/tokenizer.json";
     std::string tokenizer_config = "build/tokenizer_config.json";
     std::optional<std::string> system;
     std::size_t budget = 64;
+    std::size_t context_limit = 0;
     SamplingConfig sampling;
     bool show_ids = false;
-    for (int i = 3; i < argc; ++i) {
+    for (int i = interactive ? 2 : 3; i < argc; ++i) {
         const std::string_view option = argv[i];
         if (option == "--show-ids") {
             show_ids = true;
@@ -102,6 +152,10 @@ static void generate_text(int argc, char* argv[], bool chat) {
         else if (option == "--tokenizer") tokenizer_path = value;
         else if (chat && option == "--tokenizer-config") tokenizer_config = value;
         else if (chat && option == "--system") system = value;
+        else if (interactive && option == "--context-limit") {
+            if (!parse_number(value, context_limit) || !context_limit)
+                throw std::invalid_argument("Invalid --context-limit");
+        }
         else if (option == "--max-new-tokens") {
             if (!parse_number(value, budget)) throw std::invalid_argument("Invalid --max-new-tokens");
         } else if (!sampling_option(option, value, sampling)) {
@@ -110,6 +164,14 @@ static void generate_text(int argc, char* argv[], bool chat) {
     }
 
     binary_stdio();
+    const Tokenizer tokenizer(tokenizer_path);
+    if (interactive) {
+        const ChatTemplate format(tokenizer_config);
+        const auto model = Model::load(config, weights);
+        Conversation conversation(model, tokenizer, format, system, budget, sampling, context_limit);
+        interactive_chat(conversation, show_ids);
+        return;
+    }
     std::string prompt = argv[2];
     if (prompt == "-") prompt.assign(std::istreambuf_iterator<char>{std::cin}, {});
     if (chat) {
@@ -118,7 +180,6 @@ static void generate_text(int argc, char* argv[], bool chat) {
         messages.push_back({"user", prompt});
         prompt = ChatTemplate(tokenizer_config).render(messages, true);
     }
-    const Tokenizer tokenizer(tokenizer_path);
     const auto ids = tokenizer.encode(prompt);
     if (ids.empty()) throw std::invalid_argument("Prompt encoded to zero tokens");
     const auto model = Model::load(config, weights);
@@ -127,23 +188,15 @@ static void generate_text(int argc, char* argv[], bool chat) {
     }
     const auto sequence = model.generate(ids, budget, CacheMode::Enabled, sampling);
     const std::vector<int> reply(sequence.begin() + ids.size(), sequence.end());
-    if (show_ids) {
-        for (const auto* row : {&ids, &reply}) {
-            for (std::size_t i = 0; i < row->size(); ++i) {
-                if (i) std::cerr << ' ';
-                std::cerr << (*row)[i];
-            }
-            std::cerr << '\n';
-        }
-    }
+    if (show_ids) print_ids(ids, reply);
     std::cout << tokenizer.decode(reply, true);
 }
 
 int main(int argc, char* argv[]) {
     const std::string_view option = argc > 1 ? argv[1] : "";
-    if (option == "--chat" || option == "--complete") {
+    if (option == "--chat" || option == "--complete" || option == "--interactive") {
         try {
-            generate_text(argc, argv, option == "--chat");
+            generate_text(argc, argv, option);
             return 0;
         } catch (const std::exception& error) {
             std::cerr << error.what() << '\n';
