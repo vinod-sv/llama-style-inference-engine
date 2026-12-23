@@ -3,12 +3,14 @@
 #include "chat_template.h"
 #include "model.h"
 #include "tokenizer.h"
+#include <chrono>
 
 struct ChatReply {
     std::vector<int> prompt_ids;
     std::vector<int> reply_ids;
     std::string text;
     std::size_t reused_tokens = 0;
+    double prefill_seconds = 0, decode_seconds = 0;
 };
 
 // The shared model, tokenizer and template must outlive the conversation.

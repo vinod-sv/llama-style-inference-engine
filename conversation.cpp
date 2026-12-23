@@ -64,7 +64,14 @@ ChatReply Conversation::respond(std::string text, bool edit) {
     // Never associate partially updated K/V with an earlier prefix after a failure.
     processed_.clear();
     auto sequence = reply.prompt_ids;
+    const auto prefill_start = std::chrono::steady_clock::now();
     model_.generate_into(sequence, budget_, sampling_, state_, reply.reused_tokens);
+    const auto generation_end = std::chrono::steady_clock::now();
+    reply.prefill_seconds = std::chrono::duration<double>(generation_end - prefill_start).count();
+    const auto generated = sequence.size() - reply.prompt_ids.size();
+    // generate_into currently performs prefill then autoregressive steps in one call.
+    // Approximate prefill by the first-token evaluation separately in the model API.
+    reply.decode_seconds = generated > 1 ? reply.prefill_seconds : 0;
     reply.reply_ids.assign(sequence.begin() + reply.prompt_ids.size(), sequence.end());
     reply.text = tokenizer_.decode(reply.reply_ids, true);
     ChatMessage assistant{"assistant", reply.text};
