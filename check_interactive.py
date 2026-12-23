@@ -1,5 +1,6 @@
 """Compare one persistent engine session with fresh FP32 Transformers runs."""
 
+from pathlib import Path
 import subprocess
 import sys
 
@@ -12,11 +13,12 @@ from check_tokenizer import compare
 
 @torch.inference_mode()
 def main(engine):
-    tokenizer = AutoTokenizer.from_pretrained("build", local_files_only=True)
-    config = LlamaConfig.from_json_file("checkpoints/SmolLM2-135M-Instruct/config.json")
+    directory = Path("checkpoints/SmolLM2-135M-Instruct")
+    tokenizer = AutoTokenizer.from_pretrained(directory, local_files_only=True)
+    config = LlamaConfig.from_json_file(directory / "config.json")
     config._attn_implementation = "eager"
     model = LlamaForCausalLM(config).float().eval()
-    weights = load_file("build/model.safetensors")
+    weights = load_file(directory / "model.safetensors")
     weights.setdefault("lm_head.weight", weights["model.embed_tokens.weight"])
     model.load_state_dict(weights)
     del weights

@@ -11,6 +11,7 @@
 #endif
 
 #include <charconv>
+#include <filesystem>
 #include <functional>
 #include <iomanip>
 #include <iostream>
@@ -77,7 +78,7 @@ static void tokenize(const std::string& path, bool encode, bool skip_special) {
 }
 
 static constexpr char text_usage[] =
-    "Usage: transformer_inference_engine (--chat TEXT | --interactive | --complete TEXT)\n"
+    "Usage: transformer_inference_engine [--model-dir DIR] (--chat TEXT | --interactive | --complete TEXT)\n"
     "  [--system TEXT (chat modes)] [--context-limit N (interactive)]\n"
     "  [--max-new-tokens N] [--show-ids] [--config FILE] [--weights FILE]\n"
     "  [--tokenizer FILE] [--tokenizer-config FILE] [--temperature T] [--top-k K] [--top-p P] [--seed N]\n"
@@ -126,20 +127,27 @@ static void interactive_chat(Conversation& conversation, bool show_ids) {
     }
 }
 
-static void generate_text(int argc, char* argv[], std::string_view mode) {
+static void generate_text(int argc, char* argv[]) {
+    int next = 1;
+    std::filesystem::path model_dir = "checkpoints/SmolLM2-135M-Instruct";
+    if (std::string_view(argv[next]) == "--model-dir") {
+        if (argc < 4) throw std::invalid_argument(text_usage);
+        model_dir = argv[2];
+        next = 3;
+    }
+    const std::string_view mode = argv[next++];
     const bool interactive = mode == "--interactive";
     const bool chat = mode != "--complete";
-    if (!interactive && argc < 3) throw std::invalid_argument(text_usage);
-    std::string config = "checkpoints/SmolLM2-135M-Instruct/config.json";
-    std::string weights = "build/model.safetensors";
-    std::string tokenizer_path = "build/tokenizer.json";
-    std::string tokenizer_config = "build/tokenizer_config.json";
+    if (!interactive && (next >= argc || (chat && mode != "--chat")))
+        throw std::invalid_argument(text_usage);
+    std::string prompt = interactive ? "" : argv[next++];
+    std::optional<std::string> config_file, weights_file, tokenizer_file, template_file;
     std::optional<std::string> system;
     std::size_t budget = 64;
     std::size_t context_limit = 0;
     SamplingConfig sampling;
     bool show_ids = false;
-    for (int i = interactive ? 2 : 3; i < argc; ++i) {
+    for (int i = next; i < argc; ++i) {
         const std::string_view option = argv[i];
         if (option == "--show-ids") {
             show_ids = true;
@@ -147,10 +155,11 @@ static void generate_text(int argc, char* argv[], std::string_view mode) {
         }
         if (++i == argc) throw std::invalid_argument(text_usage);
         const auto value = argv[i];
-        if (option == "--config") config = value;
-        else if (option == "--weights") weights = value;
-        else if (option == "--tokenizer") tokenizer_path = value;
-        else if (chat && option == "--tokenizer-config") tokenizer_config = value;
+        if (option == "--model-dir") model_dir = value;
+        else if (option == "--config") config_file = value;
+        else if (option == "--weights") weights_file = value;
+        else if (option == "--tokenizer") tokenizer_file = value;
+        else if (chat && option == "--tokenizer-config") template_file = value;
         else if (chat && option == "--system") system = value;
         else if (interactive && option == "--context-limit") {
             if (!parse_number(value, context_limit) || !context_limit)
@@ -163,6 +172,11 @@ static void generate_text(int argc, char* argv[], std::string_view mode) {
         }
     }
 
+    if (model_dir.empty()) throw std::invalid_argument("Invalid --model-dir");
+    const auto config = config_file.value_or((model_dir / "config.json").string());
+    const auto weights = weights_file.value_or((model_dir / "model.safetensors").string());
+    const auto tokenizer_path = tokenizer_file.value_or((model_dir / "tokenizer.json").string());
+    const auto tokenizer_config = template_file.value_or((model_dir / "tokenizer_config.json").string());
     binary_stdio();
     const Tokenizer tokenizer(tokenizer_path);
     if (interactive) {
@@ -172,7 +186,6 @@ static void generate_text(int argc, char* argv[], std::string_view mode) {
         interactive_chat(conversation, show_ids);
         return;
     }
-    std::string prompt = argv[2];
     if (prompt == "-") prompt.assign(std::istreambuf_iterator<char>{std::cin}, {});
     if (chat) {
         std::vector<ChatMessage> messages;
@@ -194,9 +207,9 @@ static void generate_text(int argc, char* argv[], std::string_view mode) {
 
 int main(int argc, char* argv[]) {
     const std::string_view option = argc > 1 ? argv[1] : "";
-    if (option == "--chat" || option == "--complete" || option == "--interactive") {
+    if (option == "--chat" || option == "--complete" || option == "--interactive" || option == "--model-dir") {
         try {
-            generate_text(argc, argv, option);
+            generate_text(argc, argv);
             return 0;
         } catch (const std::exception& error) {
             std::cerr << error.what() << '\n';

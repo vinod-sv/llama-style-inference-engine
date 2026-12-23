@@ -34,22 +34,26 @@ inspect earlier stages. No checkpoint files are needed for these commands.
 ## Download the model once
 
 The repository includes the [model configuration](checkpoints/SmolLM2-135M-Instruct/config.json).
-Download the weights and tokenizer files into `build/`, which Git ignores.
+Keep the weights and tokenizer files beside `config.json` so they survive
+clean builds. Git ignores the downloads. If you already have these files
+in `build/`, move them into the directory below before running the loop.
 
 ```powershell
 $base = 'https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct/resolve/main'
-foreach ($file in 'model.safetensors', 'tokenizer.json', 'tokenizer_config.json') {
-    if (!(Test-Path "build/$file")) {
-        curl.exe -fSL "$base/$file" -o "build/$file.part"
+$dir = 'checkpoints/SmolLM2-135M-Instruct'
+foreach ($file in 'model.safetensors', 'tokenizer.json', 'tokenizer_config.json', 'special_tokens_map.json') {
+    if (!(Test-Path "$dir/$file")) {
+        curl.exe -fSL "$base/$file" -o "$dir/$file.part"
         if ($LASTEXITCODE -ne 0) { throw "Download failed for $file" }
-        Move-Item "build/$file.part" "build/$file"
+        Move-Item "$dir/$file.part" "$dir/$file"
     }
 }
 ```
 
-Keep running the executable from the repository root so it can find these
-files. To use different paths, pass `--config`, `--weights`, `--tokenizer`
-and, for chat, `--tokenizer-config`.
+All three generation modes default to `checkpoints/SmolLM2-135M-Instruct`
+relative to the working directory. Use `--model-dir` to select a different
+location. Individual paths passed with `--config`, `--weights`, `--tokenizer`
+or `--tokenizer-config` (chat only) take precedence regardless of option order.
 
 ## Generate text
 
@@ -64,6 +68,9 @@ $engine = '.\build\Release\transformer_inference_engine.exe'
 
 # Keep the model loaded for a conversation.
 & $engine --interactive --max-new-tokens 64
+
+# Select the checkpoint explicitly.
+& $engine --model-dir checkpoints/SmolLM2-135M-Instruct --interactive
 ```
 
 In interactive mode, enter one message per line. Use `/edit TEXT` to replace

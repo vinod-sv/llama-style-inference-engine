@@ -15,9 +15,10 @@ from check_tokenizer import compare
 
 @torch.inference_mode()
 def main(engine):
-    config_path = Path("checkpoints/SmolLM2-135M-Instruct/config.json")
-    weights_path = "build/model.safetensors"
-    tokenizer = AutoTokenizer.from_pretrained("build", local_files_only=True)
+    directory = Path("checkpoints/SmolLM2-135M-Instruct")
+    config_path = directory / "config.json"
+    weights_path = directory / "model.safetensors"
+    tokenizer = AutoTokenizer.from_pretrained(directory, local_files_only=True)
     config = LlamaConfig.from_json_file(config_path)
     config._attn_implementation = "eager"
     model = LlamaForCausalLM(config).float().eval()
@@ -37,7 +38,7 @@ def main(engine):
             messages.append({"role": "user", "content": text})
             prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
             rendered = subprocess.check_output(
-                [engine, "--render-chat", "build/tokenizer_config.json", "--add-generation-prompt"],
+                [engine, "--render-chat", directory / "tokenizer_config.json", "--add-generation-prompt"],
                 input=json.dumps(messages).encode(), timeout=60)
             compare(rendered, prompt.encode(), "chat prompt")
         else:
@@ -62,7 +63,7 @@ def main(engine):
             if overrides:
                 path = Path(temp) / "config.json"
                 path.write_text(json.dumps({**json.loads(config_path.read_text()), **overrides}))
-                args.extend(["--config", path])
+                args.extend(["--config", path, "--model-dir", directory])
             result = subprocess.run(args, capture_output=True, timeout=240)
         if result.returncode:
             raise AssertionError(result.stderr)
@@ -76,6 +77,11 @@ def main(engine):
 
     raw = "The capital of France is"
     ids, generated = check("--complete", raw, 3)
+    with TemporaryDirectory() as temp:
+        result = subprocess.check_output(
+            [Path(engine).resolve(), "--model-dir", directory.resolve(), "--complete", raw,
+             "--max-new-tokens", "1"], cwd=temp, timeout=60)
+        compare(result, tokenizer.decode(generated[:1]).encode(), "explicit model directory")
     check("--chat", "What is 2 + 2?", 8, system="Reply with only the number.")
     check("--chat", "What is gravity? 🌍", 3)
     stdin = "café\r\nनमस्ते".encode()

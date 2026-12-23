@@ -1,2 +1,7 @@
 /build/
+/checkpoints/*/*.safetensors
+/checkpoints/*/tokenizer.json
+/checkpoints/*/tokenizer_config.json
+/checkpoints/*/special_tokens_map.json
+/checkpoints/*/*.part
 __pycache__/
