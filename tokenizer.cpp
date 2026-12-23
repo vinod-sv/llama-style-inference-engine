@@ -1,4 +1,4 @@
-#include "tokenizer.h"
+#include "smollm2.h"
 #include "tokenizer_unicode.h"
 
 #include <nlohmann/json.hpp>
@@ -38,7 +38,7 @@ std::uint64_t pair_key(int left, int right) {
 }
 }
 
-Tokenizer::Tokenizer(const std::string& path) {
+SmolLM2Tokenizer::SmolLM2Tokenizer(const std::string& path) {
     std::ifstream input(path, std::ios::binary);
     if (!input) throw std::runtime_error("Cannot open tokenizer " + path);
     const auto root = Json::parse(input);
@@ -105,7 +105,7 @@ Tokenizer::Tokenizer(const std::string& path) {
     for (const auto& bytes : bytes_) require(!bytes.empty(), "Unreachable BPE token");
 }
 
-void Tokenizer::encode_piece(std::string_view piece, std::vector<int>& ids) const {
+void SmolLM2Tokenizer::encode_piece(std::string_view piece, std::vector<int>& ids) const {
     // Keep positions stable so equal-rank pairs merge left to right. Only the
     // two neighbors of a merge can introduce a new candidate.
     struct Symbol { int id; std::size_t prev, next; };
@@ -146,7 +146,7 @@ void Tokenizer::encode_piece(std::string_view piece, std::vector<int>& ids) cons
     for (std::size_t i = 0; i < n; i = symbols[i].next) ids.push_back(symbols[i].id);
 }
 
-std::vector<int> Tokenizer::encode(std::string_view text) const {
+std::vector<int> SmolLM2Tokenizer::encode(std::string_view text) const {
     std::vector<int> ids;
     const auto ordinary = [&](std::string_view part) {
         if (!part.empty()) {
@@ -172,7 +172,7 @@ std::vector<int> Tokenizer::encode(std::string_view text) const {
     return ids;
 }
 
-std::string Tokenizer::decode(const std::vector<int>& ids, bool skip_special_tokens) const {
+std::string SmolLM2Tokenizer::decode(const std::vector<int>& ids, bool skip_special_tokens) const {
     std::string bytes;
     for (int id : ids) {
         if (id < 0 || std::size_t(id) >= bytes_.size()) throw std::out_of_range("Invalid token ID");

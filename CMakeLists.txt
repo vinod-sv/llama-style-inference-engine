@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.16)
 project(transformer_inference_engine LANGUAGES CXX)
 
 find_package(nlohmann_json 3.11 QUIET)
-add_library(decoder STATIC demo_model.cpp model.cpp model_config.cpp checkpoint.cpp safetensors.cpp
+add_library(decoder STATIC demo_model.cpp model.cpp model_config.cpp model_loader.cpp checkpoint.cpp safetensors.cpp
     sampler.cpp decoder_layer.cpp embedding.cpp rmsnorm.cpp linear.cpp attention.cpp rope.cpp
     tokenizer.cpp tokenizer_unicode.cpp chat_template.cpp conversation.cpp)
 if(WIN32)
@@ -54,6 +54,10 @@ if(BUILD_TESTING)
     add_executable(check_generation check_generation.cpp)
     target_link_libraries(check_generation PRIVATE decoder)
     add_test(NAME generation COMMAND check_generation)
+
+    add_executable(check_loader check_loader.cpp)
+    target_link_libraries(check_loader PRIVATE decoder)
+    add_test(NAME loader COMMAND check_loader)
 
     # Run manually from the repository root with the local checkpoint assets.
     add_executable(check_conversation check_conversation.cpp)

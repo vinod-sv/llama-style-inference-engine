@@ -1,9 +1,20 @@
-#include "model.h"
+#include "checkpoint.h"
+#include "smollm2.h"
 #include "safetensors.h"
 
 #include <utility>
 
-Model Model::load(const std::string& config_path, const std::string& weights_path) {
+std::unique_ptr<Tokenizer> SafeTensorsLoader::load_tokenizer() const {
+    return std::make_unique<SmolLM2Tokenizer>(tokenizer_file.value_or((directory / "tokenizer.json").string()));
+}
+
+std::unique_ptr<ChatTemplate> SafeTensorsLoader::load_chat_template() const {
+    return std::make_unique<SmolLM2ChatTemplate>(template_file.value_or((directory / "tokenizer_config.json").string()));
+}
+
+Model SafeTensorsLoader::load_model() const {
+    const auto config_path = config_file.value_or((directory / "config.json").string());
+    const auto weights_path = weights_file.value_or((directory / "model.safetensors").string());
     auto config = ModelConfig::load(config_path);
     SafeTensors file(weights_path);
     const auto width = config.hidden_size;

@@ -1,4 +1,4 @@
-#include "chat_template.h"
+#include "smollm2.h"
 
 #include <fstream>
 #include <nlohmann/json.hpp>
@@ -10,7 +10,7 @@ constexpr char default_system[] =
 constexpr char assistant_prompt[] = "<|im_start|>assistant\n";
 }
 
-ChatTemplate::ChatTemplate(const std::string& tokenizer_config) {
+SmolLM2ChatTemplate::SmolLM2ChatTemplate(const std::string& tokenizer_config) {
     std::ifstream file(tokenizer_config);
     if (!file) throw std::runtime_error("Cannot open tokenizer config: " + tokenizer_config);
     const auto config = nlohmann::json::parse(file);
@@ -43,7 +43,7 @@ std::vector<ChatMessage> read_messages(std::istream& input) {
     return messages;
 }
 
-std::string ChatTemplate::render(const std::vector<ChatMessage>& messages, bool add_generation_prompt) const {
+std::string SmolLM2ChatTemplate::render(const std::vector<ChatMessage>& messages, bool add_generation_prompt) const {
     if (messages.empty()) throw std::invalid_argument("Expected at least one chat message");
     std::string prompt;
     if (messages.front().role != "system") prompt += default_system;

@@ -1,7 +1,7 @@
-#include "chat_template.h"
+#include "checkpoint.h"
 #include "conversation.h"
 #include "demo_model.h"
-#include "tokenizer.h"
+#include "smollm2.h"
 
 #ifdef _WIN32
 #include <fcntl.h>
@@ -11,7 +11,6 @@
 #endif
 
 #include <charconv>
-#include <filesystem>
 #include <functional>
 #include <iomanip>
 #include <iostream>
@@ -60,7 +59,7 @@ static void binary_stdio() {
 }
 
 static void tokenize(const std::string& path, bool encode, bool skip_special) {
-    const Tokenizer tokenizer(path);
+    const SmolLM2Tokenizer tokenizer(path);
     if (encode) {
         const std::string text(std::istreambuf_iterator<char>{std::cin}, {});
         const auto ids = tokenizer.encode(text);
@@ -129,10 +128,10 @@ static void interactive_chat(Conversation& conversation, bool show_ids) {
 
 static void generate_text(int argc, char* argv[]) {
     int next = 1;
-    std::filesystem::path model_dir = "checkpoints/SmolLM2-135M-Instruct";
+    SafeTensorsLoader loader;
     if (std::string_view(argv[next]) == "--model-dir") {
         if (argc < 4) throw std::invalid_argument(text_usage);
-        model_dir = argv[2];
+        loader.directory = argv[2];
         next = 3;
     }
     const std::string_view mode = argv[next++];
@@ -141,7 +140,6 @@ static void generate_text(int argc, char* argv[]) {
     if (!interactive && (next >= argc || (chat && mode != "--chat")))
         throw std::invalid_argument(text_usage);
     std::string prompt = interactive ? "" : argv[next++];
-    std::optional<std::string> config_file, weights_file, tokenizer_file, template_file;
     std::optional<std::string> system;
     std::size_t budget = 64;
     std::size_t context_limit = 0;
@@ -155,11 +153,11 @@ static void generate_text(int argc, char* argv[]) {
         }
         if (++i == argc) throw std::invalid_argument(text_usage);
         const auto value = argv[i];
-        if (option == "--model-dir") model_dir = value;
-        else if (option == "--config") config_file = value;
-        else if (option == "--weights") weights_file = value;
-        else if (option == "--tokenizer") tokenizer_file = value;
-        else if (chat && option == "--tokenizer-config") template_file = value;
+        if (option == "--model-dir") loader.directory = value;
+        else if (option == "--config") loader.config_file = value;
+        else if (option == "--weights") loader.weights_file = value;
+        else if (option == "--tokenizer") loader.tokenizer_file = value;
+        else if (chat && option == "--tokenizer-config") loader.template_file = value;
         else if (chat && option == "--system") system = value;
         else if (interactive && option == "--context-limit") {
             if (!parse_number(value, context_limit) || !context_limit)
@@ -172,17 +170,13 @@ static void generate_text(int argc, char* argv[]) {
         }
     }
 
-    if (model_dir.empty()) throw std::invalid_argument("Invalid --model-dir");
-    const auto config = config_file.value_or((model_dir / "config.json").string());
-    const auto weights = weights_file.value_or((model_dir / "model.safetensors").string());
-    const auto tokenizer_path = tokenizer_file.value_or((model_dir / "tokenizer.json").string());
-    const auto tokenizer_config = template_file.value_or((model_dir / "tokenizer_config.json").string());
+    if (loader.directory.empty()) throw std::invalid_argument("Invalid --model-dir");
     binary_stdio();
-    const Tokenizer tokenizer(tokenizer_path);
+    const auto components = load_text_model(loader, chat);
+    const auto& model = components.model;
+    const auto& tokenizer = *components.tokenizer;
     if (interactive) {
-        const ChatTemplate format(tokenizer_config);
-        const auto model = Model::load(config, weights);
-        Conversation conversation(model, tokenizer, format, system, budget, sampling, context_limit);
+        Conversation conversation(model, tokenizer, *components.chat, system, budget, sampling, context_limit);
         interactive_chat(conversation, show_ids);
         return;
     }
@@ -191,14 +185,10 @@ static void generate_text(int argc, char* argv[]) {
         std::vector<ChatMessage> messages;
         if (system) messages.push_back({"system", *system});
         messages.push_back({"user", prompt});
-        prompt = ChatTemplate(tokenizer_config).render(messages, true);
+        prompt = components.chat->render(messages, true);
     }
     const auto ids = tokenizer.encode(prompt);
     if (ids.empty()) throw std::invalid_argument("Prompt encoded to zero tokens");
-    const auto model = Model::load(config, weights);
-    if (model.vocab_size() != tokenizer.vocab_size()) {
-        throw std::invalid_argument("Model and tokenizer vocabulary sizes differ");
-    }
     const auto sequence = model.generate(ids, budget, CacheMode::Enabled, sampling);
     const std::vector<int> reply(sequence.begin() + ids.size(), sequence.end());
     if (show_ids) print_ids(ids, reply);
@@ -223,7 +213,7 @@ int main(int argc, char* argv[]) {
         try {
             binary_stdio();
             if (render) {
-                const ChatTemplate chat(argv[2]);
+                const SmolLM2ChatTemplate chat(argv[2]);
                 std::cout << chat.render(read_messages(std::cin), argc == 4);
             } else {
                 tokenize(argv[2], option == "--encode", argc == 4);
@@ -244,7 +234,10 @@ int main(int argc, char* argv[]) {
                 if (!parse_number(argv[i], id) || id < 0) throw std::invalid_argument("Invalid token ID");
                 ids.push_back(id);
             }
-            const auto model = Model::load(argv[2], argv[3]);
+            SafeTensorsLoader loader;
+            loader.config_file = argv[2];
+            loader.weights_file = argv[3];
+            const auto model = loader.load_model();
             DecodeState state;
             print_rows(model.next_logits(ids, state), model.vocab_size());
             return 0;

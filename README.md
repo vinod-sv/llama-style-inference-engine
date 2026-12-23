@@ -88,7 +88,7 @@ only the generated text to stdout.
 ## Verify the engine
 
 ```powershell
-# Four C++ tests that work without downloaded weights.
+# Five C++ tests that work without downloaded weights.
 ctest --test-dir build/engine --output-on-failure
 
 # After downloading the model, check multi-turn generation and cache reuse.
@@ -99,6 +99,17 @@ For numerical comparisons, [check_decoder_stages.py](check_decoder_stages.py)
 checks the demo against PyTorch and [check_text_generation.py](check_text_generation.py)
 compares the real checkpoint with Hugging Face Transformers. The optional Python checks require PyTorch,
 SafeTensors and Transformers (tested with version 4.57.6).
+
+## Adding another checkpoint format
+
+Implement [ModelLoader](model_loader.h) to supply an FP32 model, a tokenizer
+and a chat template. Raw completion skips the template. The current
+[SafeTensors loader](checkpoint.cpp) reads a Hugging Face directory and uses
+[SmolLM2 text processing](smollm2.h). [check_loader.cpp](check_loader.cpp)
+shows how to use a different loader and tokenizer with the same conversation code.
+
+GGUF and native quantized inference are not implemented. A loader for another
+format must map its tensors to the decoder's existing Llama layout.
 
 ## Follow a prompt through the code
 

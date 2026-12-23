@@ -1,4 +1,5 @@
 #include "conversation.h"
+#include "checkpoint.h"
 
 #include <iostream>
 #include <stdexcept>
@@ -22,10 +23,10 @@ static void check_history(const Conversation& chat, const Messages& expected) {
 
 // Run from the repository root with the local SmolLM2 checkpoint.
 int main() try {
-    const std::string dir = "checkpoints/SmolLM2-135M-Instruct/";
-    const auto model = Model::load(dir + "config.json", dir + "model.safetensors");
-    const Tokenizer tokenizer(dir + "tokenizer.json");
-    const ChatTemplate format(dir + "tokenizer_config.json");
+    const auto components = load_text_model(SafeTensorsLoader{}, true);
+    const auto& model = components.model;
+    const auto& tokenizer = *components.tokenizer;
+    const auto& format = *components.chat;
     auto prompt = [&](const Messages& messages) {
         return tokenizer.encode(format.render(messages, true));
     };

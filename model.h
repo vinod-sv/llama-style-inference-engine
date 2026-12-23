@@ -39,7 +39,6 @@ class DecodeState {
 
 class Model {
 public:
-    static Model load(const std::string& config_path, const std::string& weights_path);
     // Tied checkpoints can omit lm_head and use the embedding table for both directions.
     Model(ModelConfig config, std::vector<float> embedding_weights,
           std::vector<DecoderLayerWeights> layers, std::vector<float> final_rmsnorm_scale,
