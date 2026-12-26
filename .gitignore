@@ -1,4 +1,5 @@
 /build/
+/checkpoints/**/*.gguf
 /checkpoints/*/*.safetensors
 /checkpoints/*/tokenizer.json
 /checkpoints/*/tokenizer_config.json

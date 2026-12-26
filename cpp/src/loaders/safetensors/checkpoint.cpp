@@ -1,16 +1,7 @@
 #include "loaders/safetensors/checkpoint.h"
-#include "tokenizer/smollm2.h"
 #include "loaders/safetensors/safetensors.h"
 
 #include <utility>
-
-std::unique_ptr<Tokenizer> SafeTensorsLoader::load_tokenizer() const {
-    return std::make_unique<SmolLM2Tokenizer>(tokenizer_file.value_or((directory / "tokenizer.json").string()));
-}
-
-std::unique_ptr<ChatTemplate> SafeTensorsLoader::load_chat_template() const {
-    return std::make_unique<SmolLM2ChatTemplate>(template_file.value_or((directory / "tokenizer_config.json").string()));
-}
 
 Model SafeTensorsLoader::load_model() const {
     const auto config_path = config_file.value_or((directory / "config.json").string());

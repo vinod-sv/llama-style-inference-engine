@@ -39,6 +39,26 @@ The demo prints four rows of logits, one per input token, with three scores
 per row. Try `--qkv`, `--rope` or `--attention` in place of `--logits` to
 inspect earlier stages. No checkpoint files are needed for these commands.
 
+## Inspect a GGUF file
+
+Pass a local little-endian [GGUF v3](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md)
+file to the engine. This command reads the directory without loading the weights.
+
+```powershell
+& $engine --inspect-gguf checkpoints/model.gguf
+```
+
+The inspector prints scalar metadata, array types and counts, and each tensor's
+dimensions in GGML order (innermost first). Add the tensor's `offset` to
+`data_offset` to get its file position. The reported byte count excludes
+alignment padding. For example, one Q8_0 block stores 32 weights in 34 bytes,
+including a two-byte scale.
+
+The [reader](cpp/src/loaders/gguf/gguf.cpp) checks bounds, alignment and overlap
+for F32, F16, BF16, Q8_0, Q4_0, Q4_K, Q5_K and Q6_K. Unsupported tensor types
+produce an error. The [GGUF tests](cpp/tests/check_gguf.cpp) build small
+fixtures in memory.
+
 ## Download the model once
 
 The repository includes the [model configuration](checkpoints/SmolLM2-135M-Instruct/config.json).
@@ -62,6 +82,40 @@ All three generation modes default to `checkpoints/SmolLM2-135M-Instruct`
 relative to the working directory. Use `--model-dir` to select a different
 location. Individual paths passed with `--config`, `--weights`, `--tokenizer`
 or `--tokenizer-config` (chat only) take precedence regardless of option order.
+
+## Run a floating-point GGUF checkpoint
+
+The [GGUF loader](cpp/src/loaders/gguf/checkpoint.cpp) reads Llama configuration
+and weights from a single file. It widens F16 and BF16 to FP32 and rearranges
+the query and key rows for the decoder's split-half rotary embeddings.
+Quantized tensor layouts are supported only by the inspector.
+
+For SmolLM2, keep the matching `tokenizer.json` and (for chat)
+`tokenizer_config.json` from the previous section. The engine summarizes
+GGUF tokenizer arrays during inspection and uses the external files for text.
+The [F16 checkpoint](https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/blob/main/SmolLM2-135M-Instruct-f16.gguf)
+is about 270 MB.
+
+```powershell
+$dir = 'checkpoints/SmolLM2-135M-Instruct'
+$gguf = "$dir/SmolLM2-135M-Instruct-f16.gguf"
+if (!(Test-Path $gguf)) {
+    curl.exe -fSL 'https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-f16.gguf' -o "$gguf.part"
+    if ($LASTEXITCODE -ne 0) { throw "GGUF download failed" }
+    Move-Item "$gguf.part" $gguf
+}
+& $engine --inspect-gguf $gguf
+& $engine --complete "The capital of France is" --gguf $gguf --max-new-tokens 1
+& $engine --chat "What is gravity?" --gguf $gguf
+```
+
+Use `--gguf FILE` after the prompt or after `--interactive`. It replaces
+`--config` and `--weights`. For token IDs alone, `--gguf-logits FILE ID...`
+prints last-token logits without opening any tokenizer files.
+
+The [comparison](tests/check_gguf.py) runs on generated fixtures with
+`python tests/check_gguf.py $engine`. Add `$gguf $dir` to compare the two
+SmolLM2 checkpoints on logits, greedy completion and chat.
 
 ## Generate text
 
@@ -123,7 +177,7 @@ Release, single-threaded. Compare on the same machine under similar load.
 ## Verify the engine
 
 ```powershell
-# Five C++ tests that work without downloaded weights.
+# Six C++ tests that work without downloaded weights.
 ctest --test-dir build/cpp --output-on-failure
 
 # After downloading the model, check multi-turn generation and cache reuse.
@@ -148,14 +202,14 @@ and a chat template. Raw completion skips the template. The current
 [SmolLM2 text processing](cpp/src/tokenizer/smollm2.h). [check_loader.cpp](cpp/tests/check_loader.cpp)
 shows how to use a different loader and tokenizer with the same conversation code.
 
-GGUF and native quantized inference are not implemented. A loader for another
-format must map its tensors to the decoder's existing Llama layout.
+Both loaders map their tensors to the decoder's existing Llama layout.
 
 ## Follow a prompt through the code
 
 1. [main.cpp](cpp/src/main.cpp) selects the CLI mode. [chat_template.cpp](cpp/src/tokenizer/chat_template.cpp)
    formats chat messages and [tokenizer.cpp](cpp/src/tokenizer/tokenizer.cpp) converts text to IDs.
-2. [checkpoint.cpp](cpp/src/loaders/safetensors/checkpoint.cpp) loads the weights. [model.cpp](cpp/src/model/model.cpp)
+2. [SafeTensors](cpp/src/loaders/safetensors/checkpoint.cpp) or [GGUF](cpp/src/loaders/gguf/checkpoint.cpp)
+   loads the weights. [model.cpp](cpp/src/model/model.cpp)
    embeds the prompt, runs the decoder layers and computes vocabulary scores.
 3. [decoder_layer.cpp](cpp/src/model/decoder_layer.cpp) connects RMSNorm, rotary position
    embeddings, [grouped-query attention](cpp/src/ops/attention.cpp) and the SwiGLU feed-forward network.

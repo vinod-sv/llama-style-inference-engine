@@ -1,10 +1,9 @@
 #include "loaders/safetensors/safetensors.h"
+#include "loaders/float_weights.h"
 
 #include <nlohmann/json.hpp>
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
-#include <cstring>
 #include <limits>
 #include <set>
 #include <stdexcept>
@@ -12,7 +11,6 @@
 
 namespace {
 using Json = nlohmann::json;
-static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
 
 void require(bool valid, const std::string& message) {
     if (!valid) throw std::runtime_error("SafeTensors: " + message);
@@ -38,26 +36,6 @@ Json parse_header(const std::string& header) {
         }
         return true;
     });
-}
-
-float from_bits(std::uint32_t bits) {
-    float value;
-    std::memcpy(&value, &bits, sizeof(value));
-    return value;
-}
-
-float from_half(std::uint32_t bits) {
-    const auto sign = (bits & 0x8000u) << 16;
-    const auto exponent = (bits >> 10) & 31u;
-    const auto fraction = bits & 1023u;
-    // Subnormals have no implicit leading 1 and use a scale of 2^(-14-10).
-    if (!exponent) {
-        const float value = std::ldexp(static_cast<float>(fraction), -24);
-        return sign ? -value : value;
-    }
-    // Re-bias normal exponents from 15 to 127. Preserve infinities and NaNs.
-    const auto e = exponent == 31 ? 255u : exponent + 112u;
-    return from_bits(sign | (e << 23) | (fraction << 13));
 }
 }  // namespace
 
@@ -121,20 +99,7 @@ std::vector<float> SafeTensors::take(const std::string& name, const std::vector<
     const auto& tensor = it->second;
     require(tensor.shape == shape, "unexpected shape for " + name);
     input_.seekg(tensor.position);
-    std::vector<float> result(tensor.count);
-    const bool bf16 = tensor.dtype == "BF16";
-    const std::size_t stride = tensor.dtype == "F32" ? 4 : 2;
-    unsigned char buffer[32768];
-    for (std::size_t i = 0; i < result.size();) {
-        const auto count = std::min(result.size() - i, sizeof(buffer) / stride);
-        require(bool(input_.read(reinterpret_cast<char*>(buffer), count * stride)), "cannot read " + name);
-        for (std::size_t j = 0; j < count; ++j) {
-            const auto* p = buffer + j * stride;
-            const std::uint32_t low = p[0] | (p[1] << 8);
-            if (stride == 4) result[i++] = from_bits(low | (p[2] << 16) | (std::uint32_t(p[3]) << 24));
-            else result[i++] = bf16 ? from_bits(low << 16) : from_half(low);
-        }
-    }
+    auto result = read_float_weights(input_, tensor.dtype, tensor.count);
     tensors_.erase(it);
     return result;
 }

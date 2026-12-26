@@ -1,7 +1,16 @@
 #include "loaders/model_loader.h"
+#include "tokenizer/smollm2.h"
 
 #include <stdexcept>
 #include <utility>
+
+std::unique_ptr<Tokenizer> SmolLM2Loader::load_tokenizer() const {
+    return std::make_unique<SmolLM2Tokenizer>(tokenizer_file.value_or((directory / "tokenizer.json").string()));
+}
+
+std::unique_ptr<ChatTemplate> SmolLM2Loader::load_chat_template() const {
+    return std::make_unique<SmolLM2ChatTemplate>(template_file.value_or((directory / "tokenizer_config.json").string()));
+}
 
 TextModel load_text_model(const ModelLoader& loader, bool with_chat) {
     auto tokenizer = loader.load_tokenizer();

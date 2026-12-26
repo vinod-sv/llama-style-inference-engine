@@ -1,3 +1,5 @@
+#include "loaders/gguf/gguf.h"
+#include "loaders/gguf/checkpoint.h"
 #include "loaders/safetensors/checkpoint.h"
 #include "inference/conversation.h"
 #include "demo_model.h"
@@ -11,6 +13,7 @@
 #endif
 
 #include <charconv>
+#include <fstream>
 #include <functional>
 #include <iomanip>
 #include <iostream>
@@ -81,7 +84,7 @@ static constexpr char text_usage[] =
     "Usage: transformer_inference_engine [--model-dir DIR] (--chat TEXT | --interactive | --complete TEXT)\n"
     "  [--system TEXT (chat modes)] [--context-limit N (interactive)]\n"
     "  [--stats | --no-stats (interactive, defaults on in a terminal)]\n"
-    "  [--max-new-tokens N] [--show-ids] [--config FILE] [--weights FILE]\n"
+    "  [--max-new-tokens N] [--show-ids] [--gguf FILE | [--config FILE] [--weights FILE]]\n"
     "  [--tokenizer FILE] [--tokenizer-config FILE] [--temperature T] [--top-k K] [--top-p P] [--seed N]\n"
     "Use - for UTF-8 stdin. Defaults to greedy decoding with up to 64 new tokens.\n";
 
@@ -150,6 +153,7 @@ static void interactive_chat(Conversation& conversation, bool show_ids, std::opt
 static void generate_text(int argc, char* argv[]) {
     int next = 1;
     SafeTensorsLoader loader;
+    std::optional<GGUFLoader> gguf_loader;
     if (std::string_view(argv[next]) == "--model-dir") {
         if (argc < 4) throw std::invalid_argument(text_usage);
         loader.directory = argv[2];
@@ -180,6 +184,7 @@ static void generate_text(int argc, char* argv[]) {
         if (++i == argc) throw std::invalid_argument(text_usage);
         const auto value = argv[i];
         if (option == "--model-dir") loader.directory = value;
+        else if (option == "--gguf") gguf_loader.emplace(value);
         else if (option == "--config") loader.config_file = value;
         else if (option == "--weights") loader.weights_file = value;
         else if (option == "--tokenizer") loader.tokenizer_file = value;
@@ -197,8 +202,15 @@ static void generate_text(int argc, char* argv[]) {
     }
 
     if (loader.directory.empty()) throw std::invalid_argument("Invalid --model-dir");
+    if (gguf_loader) {
+        if (loader.config_file || loader.weights_file)
+            throw std::invalid_argument("--gguf cannot be combined with --config or --weights");
+        gguf_loader->directory = loader.directory;
+        gguf_loader->tokenizer_file = loader.tokenizer_file;
+        gguf_loader->template_file = loader.template_file;
+    }
     binary_stdio();
-    const auto components = load_text_model(loader, chat);
+    const auto components = gguf_loader ? load_text_model(*gguf_loader, chat) : load_text_model(loader, chat);
     const auto& model = components.model;
     const auto& tokenizer = *components.tokenizer;
     if (interactive) {
@@ -221,8 +233,31 @@ static void generate_text(int argc, char* argv[]) {
     std::cout << tokenizer.decode(reply, true);
 }
 
+static int inspect_gguf(const char* path) try {
+    std::ifstream input(path, std::ios::binary);
+    if (!input) throw std::runtime_error(std::string("Cannot open ") + path);
+    const auto file = gguf::read(input);
+    std::cout << "GGUF v" << file.version << "  alignment=" << file.alignment
+              << "  data_offset=" << file.data_offset << '\n'
+              << "Metadata (" << file.metadata.size() << ")\n";
+    for (const auto& [key, value] : file.metadata)
+        std::cout << "  " << key << " = " << gguf::display(value) << '\n';
+    std::cout << "Tensors (" << file.tensors.size() << ")\n";
+    for (const auto& t : file.tensors) {
+        std::cout << "  " << t.name << "  " << t.type << "  [";
+        for (std::size_t i = 0; i < t.dimensions.size(); ++i)
+            std::cout << (i ? ", " : "") << t.dimensions[i];
+        std::cout << "]  offset=" << t.offset << "  bytes=" << t.size << '\n';
+    }
+    return 0;
+} catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+}
+
 int main(int argc, char* argv[]) {
     const std::string_view option = argc > 1 ? argv[1] : "";
+    if (option == "--inspect-gguf" && argc == 3) return inspect_gguf(argv[2]);
     if (option == "--chat" || option == "--complete" || option == "--interactive" || option == "--model-dir") {
         try {
             generate_text(argc, argv);
@@ -252,18 +287,21 @@ int main(int argc, char* argv[]) {
     }
     // Print enough digits for the Python checker to recover each FP32 value exactly.
     std::cout << std::setprecision(std::numeric_limits<float>::max_digits10);
-    if (argc >= 5 && std::string_view(argv[1]) == "--checkpoint-logits") {
+    if ((argc >= 5 && option == "--checkpoint-logits") || (argc >= 4 && option == "--gguf-logits")) {
         try {
             std::vector<int> ids;
-            for (int i = 4; i < argc; ++i) {
+            for (int i = option == "--gguf-logits" ? 3 : 4; i < argc; ++i) {
                 int id;
                 if (!parse_number(argv[i], id) || id < 0) throw std::invalid_argument("Invalid token ID");
                 ids.push_back(id);
             }
-            SafeTensorsLoader loader;
-            loader.config_file = argv[2];
-            loader.weights_file = argv[3];
-            const auto model = loader.load_model();
+            const auto model = [&]() {
+                if (option == "--gguf-logits") return GGUFLoader(argv[2]).load_model();
+                SafeTensorsLoader loader;
+                loader.config_file = argv[2];
+                loader.weights_file = argv[3];
+                return loader.load_model();
+            }();
             DecodeState state;
             print_rows(model.next_logits(ids, state), model.vocab_size());
             return 0;
@@ -371,7 +409,8 @@ int main(int argc, char* argv[]) {
     // Generate usage from the same table so new options appear automatically.
     std::cerr << text_usage << "Usage: transformer_inference_engine [--render-chat TOKENIZER_CONFIG [--add-generation-prompt] | "
                  "--encode TOKENIZER | --decode TOKENIZER [--skip-special-tokens] | "
-                 "--checkpoint-logits CONFIG WEIGHTS ID... | --check-config FILE | ";
+                 "--checkpoint-logits CONFIG WEIGHTS ID... | --gguf-logits FILE ID... | "
+                 "--check-config FILE | --inspect-gguf FILE | ";
     const char* separator = "";
     for (const auto& command : commands) {
         std::cerr << separator << command.option;

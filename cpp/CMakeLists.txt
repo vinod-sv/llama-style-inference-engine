@@ -8,6 +8,9 @@ add_library(decoder STATIC
     src/model/model_config.cpp
     src/model/decoder_layer.cpp
     src/loaders/model_loader.cpp
+    src/loaders/float_weights.cpp
+    src/loaders/gguf/checkpoint.cpp
+    src/loaders/gguf/gguf.cpp
     src/loaders/safetensors/checkpoint.cpp
     src/loaders/safetensors/safetensors.cpp
     src/inference/sampler.cpp
@@ -54,6 +57,10 @@ target_link_libraries(profile_memory PRIVATE decoder)
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(check_gguf tests/check_gguf.cpp)
+    target_link_libraries(check_gguf PRIVATE decoder)
+    add_test(NAME gguf COMMAND check_gguf)
+
     add_executable(check_config tests/check_config.cpp)
     target_link_libraries(check_config PRIVATE decoder)
     add_test(NAME config COMMAND check_config
