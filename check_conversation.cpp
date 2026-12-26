@@ -1,6 +1,7 @@
 #include "conversation.h"
 #include "checkpoint.h"
 
+#include <chrono>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -30,8 +31,8 @@ int main() try {
     auto prompt = [&](const Messages& messages) {
         return tokenizer.encode(format.render(messages, true));
     };
-    auto check = [&](const auto& turn, const Messages& messages, std::size_t budget,
-                     std::size_t reused) {
+    auto check = [&](const ChatReply& turn, const Messages& messages, std::size_t budget,
+                     std::size_t reused, std::size_t limit = 0) {
         const auto ids = prompt(messages);
         require(turn.prompt_ids == ids, "Rendered prompt differs from expected conversation");
         require(turn.reused_tokens == reused, "Unexpected number of cached tokens reused");
@@ -39,6 +40,21 @@ int main() try {
         const std::vector<int> reply(fresh.begin() + ids.size(), fresh.end());
         require(turn.reply_ids == reply, "Reply IDs differ from fresh generation");
         require(turn.text == tokenizer.decode(reply, true), "Decoded reply differs");
+        if (!limit) limit = model.context_limit();
+        require(turn.context_limit == limit && turn.remaining_context() == limit - fresh.size(),
+                "Context must include the active prompt and all sampled tokens");
+        require(turn.prefill_tokens() == ids.size() - reused && turn.decode_steps() == reply.size() - 1,
+                "Unexpected prefill or decode count");
+        require(turn.ttft_seconds >= turn.prefill_seconds && turn.prefill_seconds > 0,
+                "First token must include prefill");
+        require(turn.prefill_tps() == turn.prefill_tokens() / turn.prefill_seconds,
+                "Wrong prefill rate");
+        if (reply.size() == 1) {
+            require(turn.decode_seconds == 0 && turn.decode_tps() == 0, "No decode step expected");
+        } else {
+            require(turn.decode_seconds > 0 && turn.decode_tps() == turn.decode_steps() / turn.decode_seconds,
+                    "Wrong decode rate");
+        }
     };
 
     const ChatMessage a{"system", "Brief."}, b{"system", "Short."};
@@ -48,10 +64,17 @@ int main() try {
     const auto limit = prompt(latest).size() + 1;
     Conversation second(model, tokenizer, format, b.content, 1, {}, limit);
 
+    const auto start = std::chrono::steady_clock::now();
     const auto one = first.send("Hello");
+    const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
+    require(one.reply_ids.size() == 2 && one.ttft_seconds + one.decode_seconds <= elapsed.count(),
+            "First token and decode times must fit within one turn");
+    auto zero = one;
+    zero.prefill_seconds = zero.decode_seconds = 0;
+    require(zero.prefill_tps() == 0 && zero.decode_tps() == 0, "Zero-duration rate");
     check(one, {a, {"user", "Hello"}}, 2, 0);
     const auto other = second.send("Hi");
-    check(other, initial, 1, 0);
+    check(other, initial, 1, 0, limit);
     const Messages previous{a, {"user", "Hello"}, {"assistant", one.text}};
     check_history(first, previous);
     const Messages saved{b, {"user", "Hi"}, {"assistant", other.text}};
@@ -82,7 +105,7 @@ int main() try {
 
     // Only the system, latest question and one reply token fit. Keep the older pair in history.
     const auto trimmed = second.send("Bye");
-    check(trimmed, latest, 1, 0);
+    check(trimmed, latest, 1, 0, limit);
     auto retained = saved;
     retained.push_back({"user", "Bye"});
     retained.push_back({"assistant", trimmed.text});

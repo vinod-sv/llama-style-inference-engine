@@ -1,6 +1,7 @@
 #include "conversation.h"
 
 #include <algorithm>
+#include <chrono>
 #include <stdexcept>
 #include <utility>
 
@@ -38,10 +39,12 @@ ChatReply Conversation::edit_last(std::string text) {
 }
 
 ChatReply Conversation::respond(std::string text, bool edit) {
+    const auto submitted = std::chrono::steady_clock::now();
     const auto end = history_.size() - (edit ? 2 : 0);
     // An edit may make room for older turns. For appends, previously dropped turns stay out.
     auto first = edit ? system_count_ : first_turn_;
     ChatReply reply;
+    reply.context_limit = limit_;
     for (;;) {
         std::vector<ChatMessage> messages;
         if (system_count_) messages.push_back(history_.front());
@@ -64,14 +67,11 @@ ChatReply Conversation::respond(std::string text, bool edit) {
     // Never associate partially updated K/V with an earlier prefix after a failure.
     processed_.clear();
     auto sequence = reply.prompt_ids;
-    const auto prefill_start = std::chrono::steady_clock::now();
-    model_.generate_into(sequence, budget_, sampling_, state_, reply.reused_tokens);
-    const auto generation_end = std::chrono::steady_clock::now();
-    reply.prefill_seconds = std::chrono::duration<double>(generation_end - prefill_start).count();
-    const auto generated = sequence.size() - reply.prompt_ids.size();
-    // generate_into currently performs prefill then autoregressive steps in one call.
-    // Approximate prefill by the first-token evaluation separately in the model API.
-    reply.decode_seconds = generated > 1 ? reply.prefill_seconds : 0;
+    const auto timing = model_.generate_into(sequence, budget_, sampling_, state_, reply.reused_tokens);
+    using Seconds = std::chrono::duration<double>;
+    reply.prefill_seconds = Seconds(timing.first_token - timing.prefill_start).count();
+    reply.decode_seconds = Seconds(timing.last_token - timing.first_token).count();
+    reply.ttft_seconds = Seconds(timing.first_token - submitted).count();
     reply.reply_ids.assign(sequence.begin() + reply.prompt_ids.size(), sequence.end());
     reply.text = tokenizer_.decode(reply.reply_ids, true);
     ChatMessage assistant{"assistant", reply.text};

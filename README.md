@@ -85,6 +85,33 @@ to see prompt and reply token IDs on stderr. Both `--complete` and `--chat`
 accept `-` in place of the prompt to read UTF-8 text from stdin and write
 only the generated text to stdout.
 
+## Interactive inference statistics
+
+Interactive chat prints per-turn statistics to stderr when stdin, stdout and
+stderr are terminals. Use `--no-stats` to hide them or `--stats` to include
+them with redirected streams.
+
+Time to first token (TTFT) runs from turn submission through the first sample,
+including prompt formatting and tokenization. Replies still print as a whole.
+Prefill measures the uncached prompt tokens through that first sample. Decode
+measures subsequent steps, so a one-token reply has zero decode steps.
+Remaining context counts the full active prompt and all sampled tokens,
+including any end-of-sequence token.
+
+Run `python benchmark_chat.py $engine` from the repository root with the
+default SmolLM2-135M-Instruct checkpoint. The script asks "What is gravity?"
+and "Explain it to a child." with greedy decoding and eight tokens per reply.
+It resets history between pairs, checks token IDs against the warm-up, and
+reports medians over five measured pairs. Model loading is excluded.
+
+Example FP32 baseline on an Intel Core i7-13620H, Windows x64, MSVC 19.52
+Release, single-threaded. Compare on the same machine under similar load.
+
+| Turn | Prompt tokens | Reused | Prefill tok/s | Decode tok/s | TTFT ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First | 34 | 0 | 22.44 | 16.06 | 1515.47 |
+| Follow-up | 59 | 41 | 21.90 | 16.17 | 822.38 |
+
 ## Verify the engine
 
 ```powershell

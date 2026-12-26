@@ -17,6 +17,7 @@
 #include <iterator>
 #include <limits>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -79,6 +80,7 @@ static void tokenize(const std::string& path, bool encode, bool skip_special) {
 static constexpr char text_usage[] =
     "Usage: transformer_inference_engine [--model-dir DIR] (--chat TEXT | --interactive | --complete TEXT)\n"
     "  [--system TEXT (chat modes)] [--context-limit N (interactive)]\n"
+    "  [--stats | --no-stats (interactive, defaults on in a terminal)]\n"
     "  [--max-new-tokens N] [--show-ids] [--config FILE] [--weights FILE]\n"
     "  [--tokenizer FILE] [--tokenizer-config FILE] [--temperature T] [--top-k K] [--top-p P] [--seed N]\n"
     "Use - for UTF-8 stdin. Defaults to greedy decoding with up to 64 new tokens.\n";
@@ -93,11 +95,29 @@ static void print_ids(const std::vector<int>& prompt, const std::vector<int>& re
     }
 }
 
-static void interactive_chat(Conversation& conversation, bool show_ids) {
+static void print_stats(const ChatReply& reply) {
+    std::ostringstream line;
+    line << std::fixed << std::setprecision(3)
+         << "[stats] prefill " << reply.prefill_tokens() << " tokens in "
+         << reply.prefill_seconds * 1000 << " ms (" << reply.prefill_tps() << " tok/s)"
+         << " | decode " << reply.decode_steps() << " steps in "
+         << reply.decode_seconds * 1000 << " ms (" << reply.decode_tps() << " tok/s)"
+         << " | TTFT " << reply.ttft_seconds * 1000 << " ms"
+         << " | reused " << reply.reused_tokens << " | context ";
+    if (reply.context_limit)
+        line << reply.remaining_context() << '/' << reply.context_limit << " left";
+    else
+        line << "unlimited";
+    std::cerr << line.str() << '\n';
+}
+
+static void interactive_chat(Conversation& conversation, bool show_ids, std::optional<bool> stats) {
 #ifdef _WIN32
     const bool terminal = _isatty(_fileno(stdin)) != 0;
+    const bool show_stats = stats.value_or(terminal && _isatty(_fileno(stdout)) && _isatty(_fileno(stderr)));
 #else
     const bool terminal = isatty(STDIN_FILENO);
+    const bool show_stats = stats.value_or(terminal && isatty(STDOUT_FILENO) && isatty(STDERR_FILENO));
 #endif
     if (terminal) std::cerr << "One message per line. Commands: /edit TEXT, /reset, /exit\n";
     std::string line;
@@ -119,6 +139,7 @@ static void interactive_chat(Conversation& conversation, bool show_ids) {
             if (show_ids) print_ids(reply.prompt_ids, reply.reply_ids);
             if (terminal) std::cerr << "Assistant> ";
             std::cout << reply.text << '\n' << std::flush;
+            if (show_stats) print_stats(reply);
         } catch (const std::logic_error& error) {
             if (!terminal) throw;
             std::cerr << error.what() << '\n';
@@ -145,10 +166,15 @@ static void generate_text(int argc, char* argv[]) {
     std::size_t context_limit = 0;
     SamplingConfig sampling;
     bool show_ids = false;
+    std::optional<bool> stats;
     for (int i = next; i < argc; ++i) {
         const std::string_view option = argv[i];
         if (option == "--show-ids") {
             show_ids = true;
+            continue;
+        }
+        if (interactive && (option == "--stats" || option == "--no-stats")) {
+            stats = option == "--stats";
             continue;
         }
         if (++i == argc) throw std::invalid_argument(text_usage);
@@ -177,7 +203,7 @@ static void generate_text(int argc, char* argv[]) {
     const auto& tokenizer = *components.tokenizer;
     if (interactive) {
         Conversation conversation(model, tokenizer, *components.chat, system, budget, sampling, context_limit);
-        interactive_chat(conversation, show_ids);
+        interactive_chat(conversation, show_ids, stats);
         return;
     }
     if (prompt == "-") prompt.assign(std::istreambuf_iterator<char>{std::cin}, {});

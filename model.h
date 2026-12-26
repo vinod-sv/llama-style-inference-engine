@@ -4,6 +4,7 @@
 #include "rmsnorm.h"
 #include "sampler.h"
 
+#include <chrono>
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -65,8 +66,12 @@ public:
 
 private:
     friend class Conversation;
-    void generate_into(std::vector<int>& ids, std::size_t new_tokens, SamplingConfig sampling,
-                       DecodeState& state, std::size_t processed) const;
+    struct GenerationTiming {
+        std::chrono::steady_clock::time_point prefill_start, first_token, last_token;
+    };
+    GenerationTiming generate_into(std::vector<int>& ids, std::size_t new_tokens,
+                                   SamplingConfig sampling, DecodeState& state,
+                                   std::size_t processed) const;
     const std::vector<float>& output_weights() const {
         return config_.tie_word_embeddings ? embedding_weights_ : lm_head_;
     }
