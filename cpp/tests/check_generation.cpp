@@ -23,6 +23,30 @@ int main() {
     const auto bounded = cycle_model(4, {});
     const auto multi_eos = cycle_model(6, {0, 2});
     const auto single_eos = cycle_model(0, {1});
+    std::vector<int> streamed;
+    std::vector<int> eos_ids;
+    const auto collect = [&](int token, bool eos) {
+        streamed.push_back(token);
+        if (eos) eos_ids.push_back(token);
+        return true;
+    };
+    unlimited.generate_stream({0}, 0, {}, collect);
+    bounded.generate_stream({0, 1, 2, 0}, 2, {}, collect);
+    expect(streamed, {}, "Stream emitted without available tokens");
+    multi_eos.generate_stream({0}, 9, {}, collect);
+    expect(streamed, {1, 2}, "Stream must include generated EOS only once");
+    expect(eos_ids, {2}, "Stream flagged wrong EOS");
+    streamed.clear();
+    single_eos.generate_stream({0}, 1, {}, collect);
+    expect(streamed, {1}, "Stream dropped the last budgeted token");
+    expect(eos_ids, {2, 1}, "Stream missed EOS at token limit");
+    streamed.clear();
+    unlimited.generate_stream({0}, 6, {}, [&](int token, bool eos) {
+        collect(token, eos);
+        return streamed.size() < 2;
+    });
+    expect(streamed, {1, 2}, "Stream ignored callback cancellation");
+    expect(eos_ids, {2, 1}, "Stream falsely flagged cancellation as EOS");
     for (auto mode : {CacheMode::Enabled, CacheMode::Disabled}) {
         expect(unlimited.generate({0}, 0, mode), {0}, "Zero budget changed prompt");
         expect(unlimited.generate({0}, 4, mode), {0, 1, 2, 0, 1}, "Wrong token budget");

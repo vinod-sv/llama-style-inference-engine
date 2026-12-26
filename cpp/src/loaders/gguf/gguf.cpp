@@ -1,4 +1,5 @@
 #include "loaders/gguf/gguf.h"
+#include "loaders/gguf/quantized.h"
 
 #include <algorithm>
 #include <iomanip>
@@ -128,11 +129,13 @@ Layout layout(uint32_t type) {
     switch (type) {
         case 0:  return {"F32", 1, 4};
         case 1:  return {"F16", 1, 2};
-        case 2:  return {"Q4_0", 32, 18};
-        case 8:  return {"Q8_0", 32, 34};
-        case 12: return {"Q4_K", 256, 144};
+        case 2:  return {"Q4_0", block_elements, q4_0_bytes};
+        case 3:  return {"Q4_1", block_elements, q4_1_bytes};
+        case 6:  return {"Q5_0", block_elements, q5_0_bytes};
+        case 8:  return {"Q8_0", block_elements, q8_bytes};
+        case 12: return {"Q4_K", k_block_elements, q4_k_bytes};
         case 13: return {"Q5_K", 256, 176};
-        case 14: return {"Q6_K", 256, 210};
+        case 14: return {"Q6_K", k_block_elements, q6_k_bytes};
         case 30: return {"BF16", 1, 2};
         default: throw runtime_error("GGUF: unsupported tensor type " + to_string(type));
     }

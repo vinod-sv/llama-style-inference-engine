@@ -34,8 +34,8 @@ DecoderLayer::DecoderLayer(DecoderLayerWeights weights, std::size_t hidden_size,
         throw std::invalid_argument("FFN intermediate size must be positive");
     }
     // Check [out, in] without multiplying dimensions that could overflow.
-    const auto check_projection = [](const std::vector<float>& weight, std::size_t out, std::size_t in) {
-        if (weight.size() % in != 0 || weight.size() / in != out) {
+    const auto check_projection = [](const WeightMatrix& weight, std::size_t out, std::size_t in) {
+        if (in % weight.block_size() || weight.size() % in != 0 || weight.size() / in != out) {
             throw std::invalid_argument("Projection shape does not match model dimensions");
         }
     };

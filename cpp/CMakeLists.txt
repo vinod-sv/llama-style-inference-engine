@@ -11,6 +11,7 @@ add_library(decoder STATIC
     src/loaders/float_weights.cpp
     src/loaders/gguf/checkpoint.cpp
     src/loaders/gguf/gguf.cpp
+    src/loaders/gguf/quantized.cpp
     src/loaders/safetensors/checkpoint.cpp
     src/loaders/safetensors/safetensors.cpp
     src/inference/sampler.cpp
@@ -30,15 +31,17 @@ else()
     find_package(ICU REQUIRED COMPONENTS uc)
     target_link_libraries(decoder PRIVATE ICU::uc)
 endif()
+add_library(json_headers INTERFACE)
 if(nlohmann_json_FOUND)
-    target_link_libraries(decoder PRIVATE nlohmann_json::nlohmann_json)
+    target_link_libraries(json_headers INTERFACE nlohmann_json::nlohmann_json)
 else()
     file(DOWNLOAD https://raw.githubusercontent.com/nlohmann/json/v3.12.0/single_include/nlohmann/json.hpp
         "${CMAKE_CURRENT_BINARY_DIR}/include/nlohmann/json.hpp"
         EXPECTED_HASH SHA256=aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63
         TLS_VERIFY ON)
-    target_include_directories(decoder PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/include")
+    target_include_directories(json_headers INTERFACE "${CMAKE_CURRENT_BINARY_DIR}/include")
 endif()
+target_link_libraries(decoder PRIVATE json_headers)
 target_compile_features(decoder PUBLIC cxx_std_17)
 
 add_executable(${PROJECT_NAME} src/main.cpp)
@@ -47,6 +50,25 @@ if(MSVC)
     target_sources(${PROJECT_NAME} PRIVATE src/utf8.manifest)
 endif()
 target_link_libraries(${PROJECT_NAME} PRIVATE decoder)
+
+option(BUILD_SERVER "Build the loopback HTTP inference server" ON)
+if(BUILD_SERVER)
+    find_package(Threads REQUIRED)
+    file(DOWNLOAD https://raw.githubusercontent.com/yhirose/cpp-httplib/v0.72.0/httplib.h
+        "${CMAKE_CURRENT_BINARY_DIR}/include/httplib.h"
+        EXPECTED_HASH SHA256=f80415b523826eba32ce12cbcea998e90b0af70074216335baa1b61c677e5ed6
+        TLS_VERIFY ON)
+    add_executable(transformer_inference_server src/server/main.cpp src/server/completion.cpp)
+    target_include_directories(transformer_inference_server PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/include")
+    target_link_libraries(transformer_inference_server PRIVATE decoder json_headers Threads::Threads)
+    if(WIN32)
+        target_link_libraries(transformer_inference_server PRIVATE ws2_32)
+    endif()
+    if(MSVC)
+        target_sources(transformer_inference_server PRIVATE src/utf8.manifest)
+        target_compile_options(transformer_inference_server PRIVATE /bigobj)
+    endif()
+endif()
 
 # Keep allocation instrumentation out of the timed executable.
 add_executable(profile_time benchmarks/profile.cpp)

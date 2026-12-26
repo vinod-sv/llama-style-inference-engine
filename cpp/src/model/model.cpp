@@ -7,23 +7,24 @@
 #include <stdexcept>
 #include <utility>
 
-Model::Model(ModelConfig config, std::vector<float> embedding_weights,
+Model::Model(ModelConfig config, WeightMatrix embedding_weights,
              std::vector<DecoderLayerWeights> layers, std::vector<float> final_rmsnorm_scale,
-             std::vector<float> lm_head)
+             WeightMatrix lm_head)
     : config_(config), embedding_weights_(std::move(embedding_weights)),
       final_rmsnorm_scale_(std::move(final_rmsnorm_scale)), lm_head_(std::move(lm_head)) {
     const auto width = hidden_size();
     // Check for one complete row per vocabulary entry without risking overflow in vocab_size * width.
-    if (width == 0 || config_.vocab_size == 0 || embedding_weights_.size() % width != 0 ||
+    if (width == 0 || config_.vocab_size == 0 || width % embedding_weights_.block_size() ||
+        embedding_weights_.size() % width != 0 ||
         embedding_weights_.size() / width != config_.vocab_size) {
         throw std::invalid_argument("Embedding shape must match vocab_size and hidden_size");
     }
     if (config_.tie_word_embeddings) {
-        if (!lm_head_.empty() && lm_head_ != embedding_weights_) {
+        if (!lm_head_.empty() && lm_head_.dense() != embedding_weights_.dense()) {
             throw std::invalid_argument("Tied lm_head.weight must match model.embed_tokens.weight");
         }
-        std::vector<float>().swap(lm_head_);
-    } else if (lm_head_.size() != embedding_weights_.size()) {
+        lm_head_ = WeightMatrix{};
+    } else if (width % lm_head_.block_size() || lm_head_.size() != embedding_weights_.size()) {
         throw std::invalid_argument("LM head shape must match vocab_size and hidden_size");
     }
     if (final_rmsnorm_scale_.size() != width) {
@@ -112,9 +113,17 @@ std::vector<int> Model::generate(std::vector<int> ids, std::size_t new_tokens, C
     return ids;
 }
 
+void Model::generate_stream(std::vector<int> ids, std::size_t new_tokens, SamplingConfig sampling,
+                            const std::function<bool(int, bool)>& emit) const {
+    if (!emit) throw std::invalid_argument("Streaming needs a token callback");
+    auto state = new_tokens > 1 ? start_sequence() : DecodeState{};
+    generate_into(ids, new_tokens, sampling, state, 0, emit);
+}
+
 Model::GenerationTiming Model::generate_into(std::vector<int>& ids, std::size_t new_tokens,
                                              SamplingConfig sampling, DecodeState& state,
-                                             std::size_t processed) const {
+                                             std::size_t processed,
+                                             const std::function<bool(int, bool)>& emit) const {
     Sampler sampler(sampling);
     const auto limit = config_.max_position_embeddings;
     if (limit != 0) {
@@ -166,7 +175,9 @@ Model::GenerationTiming Model::generate_into(std::vector<int>& ids, std::size_t 
         ids.push_back(static_cast<int>(next));
         if (step == 0) timing.first_token = std::chrono::steady_clock::now();
         // Prior chat turns may already contain EOS. Only a new prediction ends this turn.
-        if (step + 1 == new_tokens || std::find(eos.begin(), eos.end(), ids.back()) != eos.end()) {
+        const bool is_eos = std::find(eos.begin(), eos.end(), ids.back()) != eos.end();
+        const bool cancelled = emit && !emit(ids.back(), is_eos);
+        if (cancelled || is_eos || step + 1 == new_tokens) {
             timing.last_token = step == 0 ? timing.first_token : std::chrono::steady_clock::now();
             break;
         }

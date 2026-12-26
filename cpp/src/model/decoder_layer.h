@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ops/attention.h"
+#include "ops/weight_matrix.h"
 
 #include <cstddef>
 #include <vector>
@@ -10,16 +11,16 @@ struct DecoderLayerWeights {
     // Hugging Face stores this vector as model.layers.<index>.input_layernorm.weight.
     std::vector<float> pre_attention_rmsnorm_scale;
     // self_attn projection weights, stored one output feature per row.
-    std::vector<float> q_proj;
-    std::vector<float> k_proj;
-    std::vector<float> v_proj;
-    std::vector<float> o_proj;
+    WeightMatrix q_proj;
+    WeightMatrix k_proj;
+    WeightMatrix v_proj;
+    WeightMatrix o_proj;
     // post_attention_layernorm.weight scales the FFN input independently.
     std::vector<float> post_attention_rmsnorm_scale;
     // Gate and up expand each row to intermediate_size. Down restores hidden_size.
-    std::vector<float> gate_proj;
-    std::vector<float> up_proj;
-    std::vector<float> down_proj;
+    WeightMatrix gate_proj;
+    WeightMatrix up_proj;
+    WeightMatrix down_proj;
 };
 
 struct QueryKey {

@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -41,9 +42,9 @@ class DecodeState {
 class Model {
 public:
     // Tied checkpoints can omit lm_head and use the embedding table for both directions.
-    Model(ModelConfig config, std::vector<float> embedding_weights,
+    Model(ModelConfig config, WeightMatrix embedding_weights,
           std::vector<DecoderLayerWeights> layers, std::vector<float> final_rmsnorm_scale,
-          std::vector<float> lm_head);
+          WeightMatrix lm_head);
     std::size_t vocab_size() const { return config_.vocab_size; }
     std::size_t context_limit() const { return config_.max_position_embeddings; }
     std::size_t hidden_size() const { return config_.hidden_size; }
@@ -63,6 +64,9 @@ public:
     // A full context returns the prompt unchanged. An oversized prompt is rejected.
     std::vector<int> generate(std::vector<int> ids, std::size_t new_tokens,
                               CacheMode mode = CacheMode::Enabled, SamplingConfig sampling = {}) const;
+    // Emit each new token, including EOS. Returning false stops before the next prediction.
+    void generate_stream(std::vector<int> ids, std::size_t new_tokens, SamplingConfig sampling,
+                         const std::function<bool(int, bool)>& emit) const;
 
 private:
     friend class Conversation;
@@ -71,15 +75,16 @@ private:
     };
     GenerationTiming generate_into(std::vector<int>& ids, std::size_t new_tokens,
                                    SamplingConfig sampling, DecodeState& state,
-                                   std::size_t processed) const;
-    const std::vector<float>& output_weights() const {
+                                   std::size_t processed,
+                                   const std::function<bool(int, bool)>& emit = {}) const;
+    const WeightMatrix& output_weights() const {
         return config_.tie_word_embeddings ? embedding_weights_ : lm_head_;
     }
     void forward_into(const std::vector<int>& ids, DecodeState& state) const;
 
     ModelConfig config_;
-    std::vector<float> embedding_weights_;
+    WeightMatrix embedding_weights_;
     std::vector<DecoderLayer> layers_;
     std::vector<float> final_rmsnorm_scale_;
-    std::vector<float> lm_head_;
+    WeightMatrix lm_head_;
 };

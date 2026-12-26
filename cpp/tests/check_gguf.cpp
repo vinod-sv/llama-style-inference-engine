@@ -1,4 +1,5 @@
 #include "loaders/gguf/gguf.h"
+#include "loaders/gguf/quantized.h"
 
 #include <cstdint>
 #include <iostream>
@@ -105,6 +106,49 @@ void check_blocks(unsigned type, unsigned width_per_block, unsigned block_bytes)
     reject(matrix(width_per_block / 2, 4), "partial row block");
 }
 
+void check_q8_values() {
+    // 0x3800 is FP16 0.5. Exercise both signed endpoints and a short final batch.
+    const auto block = little_endian(0x3800, 2) + std::string("\x80\xff\x00\x7f", 4) + std::string(28, 0);
+    std::string bytes;
+    for (int i = 0; i < 1024; ++i) bytes += block;
+    bytes += little_endian(1, 2) + std::string(32, 1); // smallest positive FP16 subnormal
+    std::istringstream input(bytes);
+    auto w = gguf::read_quantized(input, "Q8_0", bytes.size());
+    check(w[0] == -64 && w[1] == -0.5f && w[2] == 0 && w[3] == 63.5f, "Wrong signed Q8_0 values");
+    check(w.back() == 0x1p-24f, "Wrong Q8_0 subnormal scale or batch boundary");
+    for (const auto& bad : {block.substr(0, 33), little_endian(0x7c00, 2) + std::string(32, 0)}) {
+        std::istringstream truncated(bad);
+        try {
+            gguf::read_quantized(truncated, "Q8_0", 34);
+        } catch (const std::runtime_error&) {
+            continue;
+        }
+        throw std::runtime_error("Accepted invalid Q8_0 block");
+    }
+}
+
+void check_q4_values() {
+    // Low nibbles ascend from 0 to 15 and high nibbles descend from 15 to 0.
+    std::string packed;
+    for (int j = 0; j < 16; ++j) packed += static_cast<char>(j | ((15 - j) << 4));
+    const auto scale = little_endian(0xb800, 2); // -0.5
+    const auto minimum = little_endian(0xc000, 2); // -2
+    std::istringstream input(scale + packed + scale + minimum + packed);
+    const auto centered = gguf::read_quantized(input, "Q4_0", 18);
+    const auto affine = gguf::read_quantized(input, "Q4_1", 20);
+    for (int j = 0; j < 16; ++j) {
+        check(centered[j] == (8 - j) * 0.5f && centered[16 + j] == (j - 7) * 0.5f, "Wrong Q4_0 order");
+        check(affine[j] == -2 - j * 0.5f && affine[16 + j] == -2 - (15 - j) * 0.5f, "Wrong Q4_1 offset");
+    }
+    std::istringstream invalid(scale + little_endian(0x7e00, 2) + packed);
+    try {
+        gguf::read_quantized(invalid, "Q4_1", 20);
+    } catch (const std::runtime_error&) {
+        return;
+    }
+    throw std::runtime_error("Accepted nonfinite Q4_1 minimum");
+}
+
 void check_metadata() {
     const auto header = "GGUF" + little_endian(3, 4) + little_endian(0) + little_endian(1);
     auto field = [&](unsigned type, const std::string& value) {
@@ -128,8 +172,12 @@ int main() try {
     exercise(48);
     exercise(64);
     check_metadata();
+    check_q8_values();
+    check_q4_values();
     check_blocks(8, 32, 34); // Q8_0
     check_blocks(2, 32, 18); // Q4_0
+    check_blocks(3, 32, 20); // Q4_1
+    check_blocks(6, 32, 22); // Q5_0
     check_blocks(12, 256, 144); // Q4_K
     check_blocks(13, 256, 176); // Q5_K
     check_blocks(14, 256, 210); // Q6_K

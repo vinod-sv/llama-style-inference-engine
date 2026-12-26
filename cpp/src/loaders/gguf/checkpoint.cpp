@@ -1,6 +1,7 @@
 #include "loaders/gguf/checkpoint.h"
 #include "loaders/float_weights.h"
 #include "loaders/gguf/gguf.h"
+#include "loaders/gguf/quantized.h"
 
 #include <algorithm>
 #include <cmath>
@@ -73,8 +74,9 @@ ModelConfig llama_config(const gguf::Index& file, std::uint64_t vocab) {
 
 // GGUF Llama stores adjacent rotary pairs [x0,y0,x1,y1,...]. Our RoPE kernel
 // pairs the two halves [x0,x1,...,y0,y1,...]. Reorder projection rows per head.
-void split_pairs(std::vector<float>& weights, std::size_t width, std::size_t dim) {
-    std::vector<float> head(width * dim);
+template<class T>
+void split_pairs(std::vector<T>& weights, std::size_t width, std::size_t dim) {
+    std::vector<T> head(width * dim);
     for (std::size_t base = 0; base < weights.size(); base += head.size()) {
         for (std::size_t row = 0; row < dim; ++row) {
             const auto dest = row / 2 + (row % 2) * (dim / 2);
@@ -91,7 +93,7 @@ Model GGUFLoader::load_model() const {
     const auto file = gguf::read(input);
     std::map<std::string, const gguf::Tensor*> tensors;
     for (const auto& t : file.tensors) {
-        require(t.type == "F32" || t.type == "F16" || t.type == "BF16", "unsupported weight type " + t.type);
+        if (t.type.front() == 'Q') gguf::block_layout(t.type);
         tensors.emplace(t.name, &t);
     }
     const auto table = tensors.find("token_embd.weight");
@@ -101,34 +103,56 @@ Model GGUFLoader::load_model() const {
 
     // GGML lists contiguous dimensions first. Linear rows [out, in] have
     // dimensions {in, out} on disk and need no matrix transpose.
-    const auto take = [&](const std::string& name, const std::vector<std::uint64_t>& shape) {
+    const auto find_tensor = [&](const std::string& name, const std::vector<std::uint64_t>& shape)
+        -> const gguf::Tensor& {
         const auto it = tensors.find(name);
         require(it != tensors.end(), "missing " + name);
         const auto& t = *it->second;
         require(t.dimensions == shape, "unexpected shape for " + name);
         input.seekg(file.data_offset + t.offset);
+        // The index already verified complete blocks and their byte ranges.
+        tensors.erase(it);
+        return t;
+    };
+    const auto read_dense = [&](const gguf::Tensor& t) {
+        if (t.type.front() == 'Q') return gguf::read_quantized(input, t.type, t.size);
         const auto count = t.size / (t.type == "F32" ? 4 : 2);
         require(count <= std::vector<float>().max_size(), "tensor too large");
-        tensors.erase(it);
         return read_float_weights(input, t.type, static_cast<std::size_t>(count));
+    };
+    const auto take = [&](const std::string& name, const std::vector<std::uint64_t>& shape,
+                          bool rotary = false) -> WeightMatrix {
+        const auto& t = find_tensor(name, shape);
+        if (expand_ || t.type.front() != 'Q') {
+            auto values = read_dense(t);
+            if (rotary) split_pairs(values, c.hidden_size, c.head_dim());
+            return WeightMatrix(std::move(values));
+        }
+        const auto layout = gguf::block_layout(t.type);
+        require(t.size <= std::vector<unsigned char>().max_size(), "tensor too large");
+        std::vector<unsigned char> bytes(static_cast<std::size_t>(t.size));
+        require(bool(input.read(reinterpret_cast<char*>(bytes.data()), bytes.size())), "truncated " + name);
+        for (std::size_t offset = 0; offset < bytes.size(); offset += layout.bytes)
+            gguf::validate_block(layout, bytes.data() + offset);
+        // Permute complete packed rows, keeping each block's scale with its values.
+        if (rotary) split_pairs(bytes, c.hidden_size / layout.elements * layout.bytes, c.head_dim());
+        return WeightMatrix(std::move(bytes), layout.elements, layout.bytes, layout.expand);
     };
     const auto width = c.hidden_size, kv = c.num_key_value_heads * c.head_dim(), ffn = c.intermediate_size;
     auto embeddings = take("token_embd.weight", {width, c.vocab_size});
-    auto norm = take("output_norm.weight", {width});
-    std::vector<float> head;
+    auto norm = read_dense(find_tensor("output_norm.weight", {width}));
+    WeightMatrix head;
     if (!c.tie_word_embeddings) head = take("output.weight", {width, c.vocab_size});
     std::vector<DecoderLayerWeights> layers;
     for (std::size_t i = 0; i < c.num_hidden_layers; ++i) {
         const auto prefix = "blk." + std::to_string(i) + ".";
         auto& layer = layers.emplace_back();
-        layer.pre_attention_rmsnorm_scale = take(prefix + "attn_norm.weight", {width});
-        layer.q_proj = take(prefix + "attn_q.weight", {width, width});
-        layer.k_proj = take(prefix + "attn_k.weight", {width, kv});
-        split_pairs(layer.q_proj, width, c.head_dim());
-        split_pairs(layer.k_proj, width, c.head_dim());
+        layer.pre_attention_rmsnorm_scale = read_dense(find_tensor(prefix + "attn_norm.weight", {width}));
+        layer.q_proj = take(prefix + "attn_q.weight", {width, width}, true);
+        layer.k_proj = take(prefix + "attn_k.weight", {width, kv}, true);
         layer.v_proj = take(prefix + "attn_v.weight", {width, kv});
         layer.o_proj = take(prefix + "attn_output.weight", {width, width});
-        layer.post_attention_rmsnorm_scale = take(prefix + "ffn_norm.weight", {width});
+        layer.post_attention_rmsnorm_scale = read_dense(find_tensor(prefix + "ffn_norm.weight", {width}));
         layer.gate_proj = take(prefix + "ffn_gate.weight", {width, ffn});
         layer.up_proj = take(prefix + "ffn_up.weight", {width, ffn});
         layer.down_proj = take(prefix + "ffn_down.weight", {ffn, width});

@@ -50,16 +50,12 @@ Model make_demo_model() {
                        1, -1, 0, 0, 1, 0,
                        0, 0, 1, 1, 0, -1};
     for (auto* projection : {&layer.gate_proj, &layer.up_proj, &layer.down_proj}) {
-        for (float& weight : *projection) {
-            weight *= 0.5f;
-        }
+        projection->scale_dense(0.5f);
     }
     // Negate only the second layer's attention output weights so the reference check
     // can detect running the first layer twice or reversing the layer order.
     layers[1] = layer;
-    for (float& weight : layers[1].o_proj) {
-        weight = -weight;
-    }
+    layers[1].o_proj.scale_dense(-1.0f);
     std::vector<float> final_rmsnorm_scale = {1.25f, 0.75f, 1.0f, 0.5f};
     std::vector<float> lm_head = {
          1.0f, 0.0f, -0.5f,  0.25f,  // token 0

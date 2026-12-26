@@ -7,7 +7,7 @@ import sys
 
 prompts = "What is gravity?\nExplain it to a child.\n/reset\n"
 result = subprocess.run(
-    [sys.argv[1], "--interactive", "--stats", "--show-ids", "--max-new-tokens", "8"],
+    [sys.argv[1], "--interactive", "--stats", "--show-ids", "--max-new-tokens", "8", *sys.argv[2:]],
     input=prompts * 6, capture_output=True, encoding="utf-8",
 )
 if result.returncode:

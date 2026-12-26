@@ -84,7 +84,7 @@ static constexpr char text_usage[] =
     "Usage: transformer_inference_engine [--model-dir DIR] (--chat TEXT | --interactive | --complete TEXT)\n"
     "  [--system TEXT (chat modes)] [--context-limit N (interactive)]\n"
     "  [--stats | --no-stats (interactive, defaults on in a terminal)]\n"
-    "  [--max-new-tokens N] [--show-ids] [--gguf FILE | [--config FILE] [--weights FILE]]\n"
+    "  [--max-new-tokens N] [--show-ids] [--gguf FILE | --gguf-expanded FILE | [--config FILE] [--weights FILE]]\n"
     "  [--tokenizer FILE] [--tokenizer-config FILE] [--temperature T] [--top-k K] [--top-p P] [--seed N]\n"
     "Use - for UTF-8 stdin. Defaults to greedy decoding with up to 64 new tokens.\n";
 
@@ -184,7 +184,8 @@ static void generate_text(int argc, char* argv[]) {
         if (++i == argc) throw std::invalid_argument(text_usage);
         const auto value = argv[i];
         if (option == "--model-dir") loader.directory = value;
-        else if (option == "--gguf") gguf_loader.emplace(value);
+        else if (option == "--gguf" || option == "--gguf-expanded")
+            gguf_loader.emplace(value, option == "--gguf-expanded");
         else if (option == "--config") loader.config_file = value;
         else if (option == "--weights") loader.weights_file = value;
         else if (option == "--tokenizer") loader.tokenizer_file = value;
@@ -287,16 +288,17 @@ int main(int argc, char* argv[]) {
     }
     // Print enough digits for the Python checker to recover each FP32 value exactly.
     std::cout << std::setprecision(std::numeric_limits<float>::max_digits10);
-    if ((argc >= 5 && option == "--checkpoint-logits") || (argc >= 4 && option == "--gguf-logits")) {
+    const bool gguf_logits = option == "--gguf-logits" || option == "--gguf-logits-expanded";
+    if ((argc >= 5 && option == "--checkpoint-logits") || (argc >= 4 && gguf_logits)) {
         try {
             std::vector<int> ids;
-            for (int i = option == "--gguf-logits" ? 3 : 4; i < argc; ++i) {
+            for (int i = gguf_logits ? 3 : 4; i < argc; ++i) {
                 int id;
                 if (!parse_number(argv[i], id) || id < 0) throw std::invalid_argument("Invalid token ID");
                 ids.push_back(id);
             }
             const auto model = [&]() {
-                if (option == "--gguf-logits") return GGUFLoader(argv[2]).load_model();
+                if (gguf_logits) return GGUFLoader(argv[2], option == "--gguf-logits-expanded").load_model();
                 SafeTensorsLoader loader;
                 loader.config_file = argv[2];
                 loader.weights_file = argv[3];
@@ -410,7 +412,7 @@ int main(int argc, char* argv[]) {
     std::cerr << text_usage << "Usage: transformer_inference_engine [--render-chat TOKENIZER_CONFIG [--add-generation-prompt] | "
                  "--encode TOKENIZER | --decode TOKENIZER [--skip-special-tokens] | "
                  "--checkpoint-logits CONFIG WEIGHTS ID... | --gguf-logits FILE ID... | "
-                 "--check-config FILE | --inspect-gguf FILE | ";
+                 "--gguf-logits-expanded FILE ID... | --check-config FILE | --inspect-gguf FILE | ";
     const char* separator = "";
     for (const auto& command : commands) {
         std::cerr << separator << command.option;

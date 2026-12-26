@@ -12,6 +12,7 @@ import tempfile
 from check_safetensors import encode
 
 
+GGML_TYPES = {"F32": 0, "F16": 1, "Q4_0": 2, "Q5_0": 6, "Q8_0": 8, "Q4_K": 12, "Q6_K": 14}
 CONFIG = dict(model_type="llama", hidden_act="silu", vocab_size=5, hidden_size=24,
               intermediate_size=32, num_hidden_layers=1, num_attention_heads=4,
               num_key_value_heads=2, max_position_embeddings=16, rms_norm_eps=1e-5,
@@ -52,42 +53,109 @@ def gguf(metadata, tensors):
         directory += string(name) + struct.pack("<I", len(shape))
         # GGML lists the contiguous dimension first. Matrix bytes remain row-major.
         directory += struct.pack("<" + "Q" * len(shape), *reversed(shape))
-        directory += struct.pack("<IQ", {"F32": 0, "F16": 1}[dtype], len(data))
+        directory += struct.pack("<IQ", GGML_TYPES[dtype], len(data))
         data += raw
     return directory + bytes(-len(directory) % 32) + data
 
 
-def fixture(precision, tied):
+def q4_k_block(rng):
+    # Eight 32-weight groups, each with its own unsigned six-bit scale and minimum.
+    d, dmin = 1 / 8192, 1 / 1024
+    scales = [rng.randrange(64) for _ in range(8)]
+    mins = [rng.randrange(64) for _ in range(8)]
+    q = [rng.randrange(16) for _ in range(256)]
+    reference = [d * scales[i // 32] * value - dmin * mins[i // 32] for i, value in enumerate(q)]
+    packed = bytearray(struct.pack("<ee", d, dmin))
+    # The last four groups borrow the two high bits in the first eight bytes.
+    for fields in (scales, mins):
+        packed += bytes(fields[i] | ((fields[i+4] >> 4) << 6) for i in range(4))
+    packed += bytes((scales[i] & 15) | ((mins[i] & 15) << 4) for i in range(4, 8))
+    packed += bytes(q[i+j] | (q[i+j+32] << 4) for i in range(0, 256, 64) for j in range(32))
+    return packed, reference
+
+
+def q6_k_block(rng):
+    d = 1 / 32768
+    scales = [rng.randint(-128, 127) for _ in range(16)]
+    q = [rng.randint(-32, 31) for _ in range(256)]
+    reference = [d * scales[i // 16] * value for i, value in enumerate(q)]
+    # Within each 128-weight half, four lanes share their high bits in one byte.
+    low, high = bytearray(128), bytearray(64)
+    for i, value in enumerate(q):
+        half, j = divmod(i, 128)
+        unsigned = value + 32
+        low[64 * half + j % 64] |= (unsigned & 15) << (4 * (j // 64))
+        high[32 * half + j % 32] |= (unsigned >> 4) << (2 * (j // 32))
+    return low + high + struct.pack("<16be", *scales, d), reference
+
+
+def quantized_blocks(rng, count, dtype):
+    # Choose exactly representable FP16 scales, varying even within a single row.
+    packed, expanded = bytearray(), bytearray()
+    scales = (1 / 1024, -1 / 2048, 0.0, 3 / 2048, -1 / 1024)
+    size = 256 if dtype.endswith("_K") else 32
+    assert count % size == 0
+    for block in range(count // size):
+        if dtype in ("Q4_K", "Q6_K"):
+            raw, reference = q4_k_block(rng) if dtype == "Q4_K" else q6_k_block(rng)
+            packed += raw
+            expanded += struct.pack("<256f", *reference)
+            continue
+        scale = scales[block % len(scales)]
+        if dtype in ("Q4_0", "Q5_0"):
+            bias = 8 if dtype == "Q4_0" else 16
+            scale *= 128 // bias
+            values = [rng.randrange(-bias, bias) for _ in range(32)]
+            codes = [value + bias for value in values]
+            packed += struct.pack("<e", scale)
+            if dtype == "Q5_0":
+                packed += struct.pack("<I", sum((q >> 4) << i for i, q in enumerate(codes)))
+            packed += bytes((lo & 15) | ((hi & 15) << 4) for lo, hi in zip(codes[:16], codes[16:]))
+        else:
+            values = [rng.randint(-128, 127) for _ in range(32)]
+            packed += struct.pack("<e32b", scale, *values)
+        expanded += struct.pack("<32f", *(scale * q for q in values))
+    return packed, expanded
+
+
+def fixture(precision, tied, width=24, intermediate=32):
     rng = random.Random(19)
     header, data, tensors = {}, bytearray(), {}
 
     def add(hf, gg, *shape):
         dtype = precision if len(shape) == 2 else "F32"
-        code = "<e" if dtype == "F16" else "<f"
-        values = [rng.uniform(-0.25, 0.25) + (len(shape) == 1) for _ in range(math.prod(shape))]
-        raw = b"".join(struct.pack(code, x) for x in values)
-        header[hf + ".weight"] = dict(dtype=dtype, shape=shape, data_offsets=[len(data), len(data) + len(raw)])
-        data.extend(raw)
+        if dtype.startswith("Q") and gg == "blk.0.attn_output":
+            dtype = "F32"  # Exercise mixed matrix types within one attention block.
+        if dtype.startswith("Q"):
+            raw, reference = quantized_blocks(rng, math.prod(shape), dtype)
+        else:
+            code = "<e" if dtype == "F16" else "<f"
+            values = [rng.uniform(-0.25, 0.25) + (len(shape) == 1) for _ in range(math.prod(shape))]
+            raw = reference = b"".join(struct.pack(code, x) for x in values)
+        header[hf + ".weight"] = dict(dtype="F32" if dtype.startswith("Q") else dtype, shape=shape,
+                                     data_offsets=[len(data), len(data) + len(reference)])
+        data.extend(reference)
         if gg in ("blk.0.attn_q", "blk.0.attn_k"):
-            # Each six-row head changes from [x0,x1,x2,y0,y1,y2] to adjacent pairs.
-            # Six makes this permutation different from its inverse.
-            stride = shape[1] * struct.calcsize(code)
+            # Interleave the two halves of each head, keeping whole packed rows intact.
+            stride = len(raw) // shape[0]
             rows = [raw[i:i+stride] for i in range(0, len(raw), stride)]
-            raw = b"".join(rows[h+i] for h in range(0, shape[0], 6) for i in (0, 3, 1, 4, 2, 5))
+            head = width // CONFIG["num_attention_heads"]
+            raw = b"".join(rows[h+i+j] for h in range(0, shape[0], head)
+                           for i in range(head // 2) for j in (0, head // 2))
         tensors[gg + ".weight"] = (shape, dtype, raw)
 
-    add("model.embed_tokens", "token_embd", 5, 24)
-    add("model.norm", "output_norm", 24)
+    add("model.embed_tokens", "token_embd", 5, width)
+    add("model.norm", "output_norm", width)
     if not tied:
-        add("lm_head", "output", 5, 24)
+        add("lm_head", "output", 5, width)
     layer = "model.layers.0."
-    add(layer + "input_layernorm", "blk.0.attn_norm", 24)
-    add(layer + "post_attention_layernorm", "blk.0.ffn_norm", 24)
-    for name, rows in (("q", 24), ("k", 12), ("v", 12), ("o", 24)):
+    add(layer + "input_layernorm", "blk.0.attn_norm", width)
+    add(layer + "post_attention_layernorm", "blk.0.ffn_norm", width)
+    for name, rows in (("q", width), ("k", width // 2), ("v", width // 2), ("o", width)):
         suffix = "output" if name == "o" else name
-        add(layer + f"self_attn.{name}_proj", "blk.0.attn_" + suffix, rows, 24)
+        add(layer + f"self_attn.{name}_proj", "blk.0.attn_" + suffix, rows, width)
     for name in ("gate", "up", "down"):
-        shape = (24, 32) if name == "down" else (32, 24)
+        shape = (width, intermediate) if name == "down" else (intermediate, width)
         add(layer + f"mlp.{name}_proj", "blk.0.ffn_" + name, *shape)
     return encode(header, data), tensors
 
@@ -106,17 +174,28 @@ def check(directory, engine):
             raise AssertionError(result.stderr)
         return list(map(float, result.stdout.split()))
 
-    for precision in ("F32", "F16"):
+    for precision in ("Q4_0", "Q5_0", "Q8_0", "Q4_K", "Q6_K", "F32", "F16"):
+        width, intermediate = (64, 32) if precision.startswith("Q") else (24, 32)
+        if precision.endswith("_K"):
+            width = intermediate = 256
+        metadata = {**METADATA, "llama.embedding_length": width,
+                    "llama.feed_forward_length": intermediate,
+                    "llama.rope.dimension_count": width // CONFIG["num_attention_heads"]}
         for tied in (True, False):
-            blob, tensors = fixture(precision, tied)
-            config.write_text(json.dumps(dict(CONFIG, tie_word_embeddings=tied)))
+            blob, tensors = fixture(precision, tied, width, intermediate)
+            config.write_text(json.dumps(dict(CONFIG, hidden_size=width, intermediate_size=intermediate,
+                                              tie_word_embeddings=tied)))
             weights.write_bytes(blob)
-            model.write_bytes(gguf(METADATA, tensors))
+            model.write_bytes(gguf(metadata, tensors))
             expected = run("--checkpoint-logits", config, weights)
-            actual = run("--gguf-logits", model)
-            if len(actual) != len(expected) or len(actual) != 5 or not all(
-                    math.isclose(x, y, abs_tol=1e-6) for x, y in zip(actual, expected)):
-                raise AssertionError((precision, tied, actual, expected))
+            modes = ["--gguf-logits"]
+            if precision.startswith("Q"):
+                modes.append("--gguf-logits-expanded")
+            for mode in modes:
+                actual = run(mode, model)
+                if len(actual) != len(expected) or len(actual) != 5 or not all(
+                        math.isclose(x, y, abs_tol=1e-6) for x, y in zip(actual, expected)):
+                    raise AssertionError((precision, tied, mode, actual, expected))
 
     def reject(blob, reason):
         model.write_bytes(blob)
@@ -164,6 +243,7 @@ if __name__ == "__main__":
         sys.exit("Usage: check_gguf.py ENGINE [GGUF_FILE HF_DIRECTORY]")
     with tempfile.TemporaryDirectory() as tmp:
         check(Path(tmp), sys.argv[1])
-    print("GGUF F32/F16 GQA logits match SafeTensors with tied and untied heads. Invalid models rejected.")
+    print("GGUF F32/F16 and packed/expanded Q4_0/Q5_0/Q8_0/Q4_K/Q6_K GQA logits match SafeTensors "
+          "with tied and untied heads. Invalid models rejected.")
     if len(sys.argv) == 4:
         check_smollm2(sys.argv[1], sys.argv[2], Path(sys.argv[3]))

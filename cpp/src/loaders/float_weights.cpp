@@ -16,7 +16,9 @@ float from_bits(std::uint32_t bits) {
     return value;
 }
 
-float from_half(std::uint32_t bits) {
+}  // namespace
+
+float from_half(std::uint16_t bits) {
     const auto sign = (bits & 0x8000u) << 16;
     const auto exponent = (bits >> 10) & 31u;
     const auto fraction = bits & 1023u;
@@ -29,7 +31,6 @@ float from_half(std::uint32_t bits) {
     const auto e = exponent == 31 ? 255u : exponent + 112u;
     return from_bits(sign | (e << 23) | (fraction << 13));
 }
-}  // namespace
 
 std::vector<float> read_float_weights(std::istream& input, const std::string& dtype, std::size_t count) {
     if (dtype != "F32" && dtype != "BF16" && dtype != "F16")
@@ -44,9 +45,9 @@ std::vector<float> read_float_weights(std::istream& input, const std::string& dt
             throw std::runtime_error("Cannot read " + dtype + " weights");
         for (std::size_t j = 0; j < chunk; ++j) {
             const auto* p = buffer + j * stride;
-            const std::uint32_t low = p[0] | (p[1] << 8);
+            const std::uint16_t low = p[0] | (p[1] << 8);
             if (stride == 4) result[i++] = from_bits(low | (p[2] << 16) | (std::uint32_t(p[3]) << 24));
-            else result[i++] = bf16 ? from_bits(low << 16) : from_half(low);
+            else result[i++] = bf16 ? from_bits(std::uint32_t(low) << 16) : from_half(low);
         }
     }
     return result;

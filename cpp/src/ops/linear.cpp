@@ -2,6 +2,45 @@
 
 #include <stdexcept>
 
+std::vector<float> linear(const std::vector<float>& input, const WeightMatrix& weight,
+                          std::size_t input_width, std::size_t first_token) {
+    std::vector<float> output;
+    linear(input, weight, input_width, first_token, output);
+    return output;
+}
+
+void linear(const std::vector<float>& input, const WeightMatrix& weight,
+            std::size_t width, std::size_t first_token, std::vector<float>& output) {
+    if (!weight.packed()) return linear(input, weight.dense(), width, first_token, output);
+    const auto block = weight.block_size();
+    if (&output == &input || !width || width % block || input.size() % width || weight.size() % width)
+        throw std::invalid_argument("Invalid packed projection rows or output");
+    const auto tokens = input.size() / width;
+    if (first_token > tokens) throw std::out_of_range("Projection starts beyond the input rows");
+    const auto features = weight.size() / width;
+    if (tokens - first_token > output.max_size() / features)
+        throw std::length_error("Projection output is too large");
+    output.assign((tokens - first_token) * features, 0.0f);
+    if (output.empty()) return;
+
+    // Unpack each block once across all prompt tokens. Accumulate columns in
+    // the same order as the dense dot product to preserve FP32 rounding.
+    float values[WeightMatrix::max_block];
+    std::size_t index = 0;
+    for (std::size_t row = 0; row < features; ++row) {
+        for (std::size_t col = 0; col < width; col += block) {
+            weight.expand_block(index++, values);
+            for (std::size_t t = first_token; t < tokens; ++t) {
+                const auto* x = input.data() + t * width + col;
+                auto& sum = output[(t - first_token) * features + row];
+                float partial = sum;
+                for (std::size_t j = 0; j < block; ++j) partial += x[j] * values[j];
+                sum = partial;
+            }
+        }
+    }
+}
+
 std::vector<float> linear(const std::vector<float>& input,
                           const std::vector<float>& weight, std::size_t input_width,
                           std::size_t first_token) {
