@@ -6,11 +6,19 @@ on the CPU using FP32 arithmetic. It loads existing weights, so you can run
 inference without training a model or installing Python.
 
 The project has two ways to explore the same decoder. A [tiny built-in
-model](demo_model.cpp) makes intermediate values easy to inspect and compare
+model](cpp/examples/demo_model.cpp) makes intermediate values easy to inspect and compare
 with PyTorch. For real text generation, the tested checkpoint is
 [SmolLM2-135M-Instruct](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct).
 Its tokenizer and chat template are model-specific. Other Llama-style
 checkpoints may need changes to the loader or prompt formatting.
+
+## Repository layout
+
+The [C++ implementation](cpp/) has its own build, source code, tests,
+examples and profiling tools. The [Python checks](tests/),
+[benchmarks](benchmarks/) and [checkpoints](checkpoints/) live at the
+repository root so other implementations can use the same inputs and
+reference results.
 
 ## Build and try the demo
 
@@ -21,9 +29,9 @@ CTest command below uses `--test-dir`. CMake uses an installed nlohmann_json 3.1
 downloads a hash-checked header on first configure.
 
 ```powershell
-cmake -S . -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY=$PWD/build/Release"
-cmake --build build/engine
-$engine = '.\build\Release\transformer_inference_engine.exe'
+cmake -S cpp -B build/cpp -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY=$PWD/build/cpp/Release"
+cmake --build build/cpp
+$engine = '.\build\cpp\Release\transformer_inference_engine.exe'
 & $engine --logits
 ```
 
@@ -58,7 +66,7 @@ or `--tokenizer-config` (chat only) take precedence regardless of option order.
 ## Generate text
 
 ```powershell
-$engine = '.\build\Release\transformer_inference_engine.exe'
+$engine = '.\build\cpp\Release\transformer_inference_engine.exe'
 
 # Continue a raw prompt. The expected next token is " Paris".
 & $engine --complete "The capital of France is" --max-new-tokens 1
@@ -98,7 +106,7 @@ measures subsequent steps, so a one-token reply has zero decode steps.
 Remaining context counts the full active prompt and all sampled tokens,
 including any end-of-sequence token.
 
-Run `python benchmark_chat.py $engine` from the repository root with the
+Run `python benchmarks/benchmark_chat.py $engine` from the repository root with the
 default SmolLM2-135M-Instruct checkpoint. The script asks "What is gravity?"
 and "Explain it to a child." with greedy decoding and eight tokens per reply.
 It resets history between pairs, checks token IDs against the warm-up, and
@@ -116,23 +124,28 @@ Release, single-threaded. Compare on the same machine under similar load.
 
 ```powershell
 # Five C++ tests that work without downloaded weights.
-ctest --test-dir build/engine --output-on-failure
+ctest --test-dir build/cpp --output-on-failure
 
 # After downloading the model, check multi-turn generation and cache reuse.
-.\build\Release\check_conversation.exe
+.\build\cpp\Release\check_conversation.exe
 ```
 
-For numerical comparisons, [check_decoder_stages.py](check_decoder_stages.py)
-checks the demo against PyTorch and [check_text_generation.py](check_text_generation.py)
+For numerical comparisons, [check_decoder_stages.py](tests/check_decoder_stages.py)
+checks the demo against PyTorch and [check_text_generation.py](tests/check_text_generation.py)
 compares the real checkpoint with Hugging Face Transformers. The optional Python checks require PyTorch,
 SafeTensors and Transformers (tested with version 4.57.6).
 
+```powershell
+python tests/check_decoder_stages.py $engine
+python tests/check_text_generation.py $engine
+```
+
 ## Adding another checkpoint format
 
-Implement [ModelLoader](model_loader.h) to supply an FP32 model, a tokenizer
+Implement [ModelLoader](cpp/src/loaders/model_loader.h) to supply an FP32 model, a tokenizer
 and a chat template. Raw completion skips the template. The current
-[SafeTensors loader](checkpoint.cpp) reads a Hugging Face directory and uses
-[SmolLM2 text processing](smollm2.h). [check_loader.cpp](check_loader.cpp)
+[SafeTensors loader](cpp/src/loaders/safetensors/checkpoint.cpp) reads a Hugging Face directory and uses
+[SmolLM2 text processing](cpp/src/tokenizer/smollm2.h). [check_loader.cpp](cpp/tests/check_loader.cpp)
 shows how to use a different loader and tokenizer with the same conversation code.
 
 GGUF and native quantized inference are not implemented. A loader for another
@@ -140,12 +153,12 @@ format must map its tensors to the decoder's existing Llama layout.
 
 ## Follow a prompt through the code
 
-1. [main.cpp](main.cpp) selects the CLI mode. [chat_template.cpp](chat_template.cpp)
-   formats chat messages and [tokenizer.cpp](tokenizer.cpp) converts text to IDs.
-2. [checkpoint.cpp](checkpoint.cpp) loads the weights. [model.cpp](model.cpp)
+1. [main.cpp](cpp/src/main.cpp) selects the CLI mode. [chat_template.cpp](cpp/src/tokenizer/chat_template.cpp)
+   formats chat messages and [tokenizer.cpp](cpp/src/tokenizer/tokenizer.cpp) converts text to IDs.
+2. [checkpoint.cpp](cpp/src/loaders/safetensors/checkpoint.cpp) loads the weights. [model.cpp](cpp/src/model/model.cpp)
    embeds the prompt, runs the decoder layers and computes vocabulary scores.
-3. [decoder_layer.cpp](decoder_layer.cpp) connects RMSNorm, rotary position
-   embeddings, [grouped-query attention](attention.cpp) and the SwiGLU feed-forward network.
-4. [sampler.cpp](sampler.cpp) selects the next token. [conversation.cpp](conversation.cpp)
+3. [decoder_layer.cpp](cpp/src/model/decoder_layer.cpp) connects RMSNorm, rotary position
+   embeddings, [grouped-query attention](cpp/src/ops/attention.cpp) and the SwiGLU feed-forward network.
+4. [sampler.cpp](cpp/src/inference/sampler.cpp) selects the next token. [conversation.cpp](cpp/src/inference/conversation.cpp)
    manages turn history and reuses cached attention keys and values when the
    processed prompt prefix matches.
